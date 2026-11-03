@@ -187,15 +187,8 @@ End-of-day, per escrow account: ingest the bank's settlement, match credits to p
 
 ## Testing
 
-**Local container engine is Apple Container + socktainer** (OrbStack removed 2026-08). Two things
-differ from Docker Engine and both surface as misleading failures. **Ryuk must be disabled**
-(`ryuk.disabled=true` in `~/.testcontainers.properties`) — it is unreachable through socktainer, and
-a failed attempt wedges the engine so the *next* run fails on the database instead, which reads as an
-application fault. **Every container is its own VM with a fixed reservation**, so
-`ContainerResourceDefaults` (registered via `META-INF/services`) caps each one; without it socktainer
-reserves 1 GiB and 4 CPUs per container. Testcontainers cannot pull through socktainer either, so
-test images must already be local (`container image pull --platform linux/arm64 …`). Full runbook:
-`whitelist-alert-manager/docs/apple-container-runbook.md`.
+**Local container engine is OrbStack** (back from Apple Container on 2026-10-31). Testcontainers
+detects it through the Docker socket with no `~/.testcontainers.properties`; Ryuk runs normally.
 
 Functional-first: RestAssured + Testcontainers + Playwright. The bank-facing path is covered here
 against the demo adapter; each real adapter's tests live with that adapter in its private assembly,
