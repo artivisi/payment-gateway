@@ -14,7 +14,10 @@ import org.hibernate.annotations.UuidGenerator;
 import java.time.Instant;
 import java.time.LocalDate;
 
-/** Records a consumed SNAP X-EXTERNAL-ID for daily idempotency, per escrow + service. */
+/**
+ * A consumed SNAP X-EXTERNAL-ID, per escrow, service and day (Asia/Jakarta), written in the same
+ * transaction as the work it guards and carrying that work's response.
+ */
 @Getter
 @Setter
 @Entity
@@ -34,6 +37,14 @@ public class SnapExternalId {
     private String serviceName;
 
     private LocalDate transactionDate;
+
+    /** SHA-256 of the request body; tells a repeat of this request from another reusing the id. */
+    private String requestHash;
+
+    /** What the guarded work answered, recorded in the same transaction as the work. */
+    private Integer responseStatus;
+
+    private String responseBody;
 
     @CreationTimestamp
     private Instant createdAt;

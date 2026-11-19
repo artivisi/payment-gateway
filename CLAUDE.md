@@ -54,15 +54,27 @@ reconciliation: pullSettlement(escrow, period) | importStatement(file)
 **Real bank adapters are not in this repository.** A bank's integration specification arrives under
 that bank's terms, and its message shapes, checksums and response codes come straight out of it — so
 they live in a private assembly that depends on this engine as a library and builds the deployable
-jar. This repository ships the seam and one worked adapter for an invented bank:
+jar. This repository ships the seam, the SNAP layer, and two worked adapters for invented banks:
 
 - `adapter/spi/BankAdapter` — what a controller cannot express: the provider it serves, its hosting
-  model, and the path its bank calls. `BankAdapterRegistry` collects them and **refuses to start**
-  when an enabled escrow names a provider no adapter claims, because the alternative is a bank
-  posting payments to a 404 while the money sits settled at the bank.
+  model, the path its bank calls, and the **settings it reads from an escrow** (`SettingSpec`s, stored
+  encrypted in `adapter_settings`). `BankAdapterRegistry` collects them and **refuses to start** when
+  an enabled escrow names a provider no adapter claims, or carries settings its adapter's declaration
+  rejects, because the alternative is a bank posting payments to a 404 while the money sits settled.
+- Core refuses with a **reason** (`InquiryRejection`, `PaymentRejection`) and reports a replayed
+  notification (`AppliedPayment.replayed()`); each adapter maps reasons to its bank's codes in an
+  exhaustive `switch`. Exception messages reach some banks verbatim: changing one is a wire change.
+- `adapter/snap` — BI/ASPI SNAP 1.0.2, which is a public standard and not any bank's: token issuance,
+  both signature modes, the timestamp window, partner/channel checks, and the `X-EXTERNAL-ID` claim
+  that commits with the work it guards (`SnapExchange`). Traced to `docs/snap/snap-1.0.2.json` by
+  `@SnapSpec`. A SNAP bank's adapter keeps only what the standard leaves to the bank.
 - `adapter/demo` — a complete `SELF_HOSTED` REST/JSON adapter for an invented bank, deliberately as
   awkward as a real one. It is the reference for writing the next adapter, the engine's own
   end-to-end test subject, and the payment simulator for non-production environments.
+- `adapter/demosnap` — the same for an invented SNAP bank: the reference for a SNAP adapter and the
+  SNAP layer's end-to-end test subject.
+
+Design and phase status: `docs/design/bank-adapter-contract-v2.md`.
 
 Anything that must know which banks exist asks the registry: the callback IP allowlist derives both
 its URL patterns and its known providers from the adapters present. Hardcoding them was how an

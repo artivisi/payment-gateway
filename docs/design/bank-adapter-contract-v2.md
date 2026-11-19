@@ -1,6 +1,6 @@
 # Bank adapter contract v2 — design note and implementation plan
 
-Status: in progress. P1–P3 done 2026-11-19 (branch `adapter-contract-v2`).
+Status: in progress. P1–P4 done 2026-11-19 (branch `adapter-contract-v2`); P5 absorbed.
 
 ## Resume here
 
@@ -12,8 +12,8 @@ checkbox and the date when a phase lands; the next session starts at the first u
 | P1 | Typed inquiry/payment outcome | engine + assembly | [x] 2026-11-19 |
 | P2 | Lookup by interbank form | engine | [x] 2026-11-19 |
 | P3 | Declared adapter settings | engine | [x] 2026-11-19 |
-| P4 | SNAP layer in the engine | engine + assembly | [ ] |
-| P5 | Response profile per SNAP bank | engine + assembly | [ ] |
+| P4 | SNAP layer in the engine | engine + assembly | [x] 2026-11-19 |
+| P5 | Response profile per SNAP bank | engine + assembly | absorbed (see P5) |
 | P6 | Settlement file mapping | engine + assembly | [ ] |
 | P7 | Settlement cut-off | engine | [ ] |
 | P8 | Fee policy | engine | deferred |
@@ -172,52 +172,55 @@ escrow sharing a number space can make resolution ambiguous.
 
 ## P4 — SNAP layer in the engine
 
-**Change.** New package `adapter/snap` in the engine, bank-neutral:
-- `SnapTokenService`, token endpoint support (`access-token/b2b`, RSA-signed request, 900 s TTL).
-- Signature verifiers as a catalogue selected by the escrow setting `snap.signature`:
-  `hmac-sha512` (symmetric, uses the access token) and `rsa-sha256` (asymmetric). Both accept
-  Base64 and uppercase hex, as the standard allows.
-- `X-TIMESTAMP` parsed (with or without milliseconds, offset required). A request outside
-  `snap.timestampWindow` is refused.
-- `X-PARTNER-ID` and `CHANNEL-ID` checked against `snap.partnerId` and `snap.channelId`.
-- `X-EXTERNAL-ID` claim written **in the same transaction** as the inquiry/payment, owned by the
-  resulting payment. The same external id from the same request returns the recorded response;
-  the same id with a different body is a conflict. This fixes the current behaviour, where the
-  claim commits first and a retry after a failure is refused forever.
-- Field normalisation: strip padding from `partnerServiceId` and `virtualAccountNo` on input;
-  pad on output to `snap.partnerServiceIdWidth` with spaces (SNAP 1.0.2).
-- `virtualAccountTrxType` from `ChargeType`: `CLOSED` → `C`, `OPEN` → `O`.
-- Generic SNAP VA request/response records (SNAP 1.0.2 field set), service codes 24/25/73, and
-  the 7-digit response-code structure.
-- Bring back `docs/snap/snap-1.0.2.json` (derived index of the public standard, sources stay
-  gitignored) and the `@SnapSpec` coverage check.
+**Done 2026-11-19 (as built).** Package `adapter/snap`, bank-neutral:
+- `SnapTokenService` — `access-token/b2b`, RSA-signed request checked against the escrow's public
+  key, 900 s TTL, timestamp window applied. **Scoped by provider**: every SNAP adapter serves the
+  same path shape, and without the scope one bank's client could take a token from another
+  adapter's endpoint and call its services.
+- `SnapSignatures` — token signature; transaction signature `hmac-sha512` (binds the access token)
+  or `rsa-sha256` (does not); both accept Base64 and hex, told apart by length.
+- `SnapGuard` — bearer token (provider-scoped), signature in the escrow's declared mode,
+  `X-TIMESTAMP` with a required offset and within `snap.timestampWindow`, `X-PARTNER-ID` and
+  `CHANNEL-ID` against the escrow's settings, mandatory headers. Failures are `SnapRefusal`s
+  carrying HTTP status and case code; the adapter adds its service code.
+- `SnapExchange` — the `X-EXTERNAL-ID` claim, the work and the recorded response commit in **one
+  transaction**; a refused request leaves no claim, so the bank's retry is processed. A reuse of an
+  id today is answered by a per-adapter `Policy`: `CONFLICT` (the standard's 409) or `REPLAY` (the
+  same body gets the recorded response; a different body is a conflict). The SNAP day is computed in
+  Asia/Jakarta, not the server's zone. V15 adds `request_hash`, `response_status`, `response_body`
+  to `snap_external_id`, nullable for rows written before it.
+- `SnapSettings.SPECS` — `snap.signature`, `snap.partnerId`, `snap.channelId`,
+  `snap.timestampWindow`; all required. A padding-width setting was dropped: the layer strips
+  padding on input and echoes the bank's own padded values back.
+- `SnapVa` — standard VA message records, padding strip, `virtualAccountTrxType` from `ChargeType`,
+  amounts with two decimals.
+- `SnapWebConfig` — resolves `SnapGuard.Headers` as a handler parameter.
+- `docs/snap/snap-1.0.2.json` and `README.md` are back in this repository (bank mentions removed),
+  with `SnapSpecIndexTest` checking that every `@SnapSpec` id exists and is cited by a test.
+- `adapter/demosnap` — an invented SNAP bank on the layer (policy `REPLAY`, `paymentRequestId` as
+  the payment key, `trxDateTime` required and parsed). End-to-end tests cover token, both signature
+  modes and encodings, the window, partner check, replay, conflict, a refused request not spending
+  its id, a payment without a reference, and another adapter's escrow refused a token.
 
-A SNAP bank adapter in the assembly becomes: provider, inbound path, declared settings, response
-profile (P5), settlement mapping (P6), and code only for what the profile cannot express.
+Not moved: `partnerId` / `channelId` escrow columns stay (unused) until a cleanup release; SNAP
+escrows carry them as settings instead.
 
-**Governance before merging.** Grep everything moved for bank names, bank-issued identifiers,
-BINs, endpoint hosts, sample payloads copied from a bank document, and figures. Comments that
-explain a choice by citing one bank's behaviour are rewritten in terms of the standard.
-
-**Tests.** End-to-end against a SNAP flavour of the demo bank: token, inquiry, payment, both
-signature modes and both encodings, timestamp window, external-id retry after a forced failure
-(must be processed), external-id reuse with a different body (conflict).
+Noticed, out of scope: `BankCallbackRecorder` fills its indexed columns from one bank's field names,
+so SNAP callbacks are recorded with an empty VA number and reference; and its `save` is annotated
+`REQUIRES_NEW` but called on `this`, so the annotation has no effect.
 
 ## P5 — Response profile per SNAP bank
 
-**Change.** `SnapResponseProfile`, declared by each SNAP adapter:
-- outcome → (`responseCode`, `responseMessage`, optional extra fields) for every `InquiryRejection`,
-  every `PaymentRejection`, success, and replayed payment;
-- which optional response fields the bank expects (reason objects, bill details, free texts,
-  extra codes inside `additionalInfo`);
-- name maximum length (truncate on output, never on storage);
-- amount shown for an `OPEN` charge: `ZERO`, `REMAINING` or `TARGET`.
+**Mostly absorbed by P1 and P4.** What the plan called a profile is, as built:
+- outcome → code: the adapter's exhaustive `switch`es over `InquiryRejection` / `PaymentRejection`
+  (a missing case fails the build, which is stronger than a startup check);
+- replayed payment and reused `X-EXTERNAL-ID`: the adapter's `SnapExchange.Policy` and core's
+  `AppliedPayment.replayed()`;
+- name length, amount shown for `OPEN`, extra response fields: a few lines in the adapter.
 
-Exhaustiveness is checked at startup: a profile missing any outcome stops the application with
-the adapter and outcome named.
-
-**Tests.** Demo SNAP profile covers every outcome; a deliberately incomplete profile refuses
-startup.
+Left for a real need: a shared data structure for optional response fields (reason objects, bill
+details, free texts, extra codes inside `additionalInfo`) once a second SNAP bank needs the same
+ones. Until then they are adapter code.
 
 ## P6 — Settlement file mapping
 
