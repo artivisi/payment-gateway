@@ -188,7 +188,7 @@ and treating it as unconfigured refused every charge through such an escrow.
 
 End-of-day, per escrow account: ingest the bank's settlement, match credits to payments, recover paid-not-notified payments (mark paid + forward webhook), and flag notified-not-settled, amount mismatch, duplicate, and unmatched credit. Report per escrow and per institution.
 
-**Settlement input is a downloaded file, not an API.** Indonesian banks generally don't expose a settlement pull endpoint — ops download a CSV from the bank's cash-management portal (or a PDF statement). The primary path is the **CSV import** (`/reconciliations/import`); per-bank CSV column/format mapping is the open work. A `pullSettlement` REST API is bank-dependent and rare — implement only if a specific bank offers it (or SFTP host-to-host file drop). Prefer CSV over parsing PDFs in-app.
+**Settlement input is a downloaded file, not an API.** Indonesian banks generally don't expose a settlement pull endpoint — ops download a CSV from the bank's cash-management portal (or a PDF statement). The primary path is the **CSV import** (`/reconciliations/import`) of the gateway's canonical layout. A per-bank file mapping and a per-escrow cut-off are **deferred** (2026-11-19): the one live bank's per-payment export is incomplete and is reconciled by an ops script instead; revisit with a bank that delivers a complete file for automated import (design note, P6/P7). A `pullSettlement` REST API is bank-dependent and rare — implement only if a specific bank offers it (or SFTP host-to-host file drop). Prefer CSV over parsing PDFs in-app.
 
 ## Principles
 
@@ -238,7 +238,7 @@ public regardless of what this repository does.
 ## Build sequence
 
 0. **Scaffold** — SB4/Java25, PostgreSQL+Flyway, escrow + consumer registry (runtime admin), fail-loud config.
-1. **Core** — `Charge` + sibling-VA lifecycle (create / validate / reserve / inquiry / cancel / expire), the three charge types, shared-cumulative accounting + first-paid-cancels-siblings; Consumer API; webhook-forward framework.
+1. **Core** — `Charge` + sibling-VA lifecycle (create / validate / reserve / inquiry / cancel / expire), the charge types (OPEN, CLOSED), shared-cumulative accounting + first-paid-cancels-siblings; Consumer API; webhook-forward framework.
 2. **Adapters** — the `BankAdapter` seam, the registry's fail-loud check, and the demo bank
    (inquiry + payment notification, self-hosted). Real banks are built in a private assembly.
 3. **Reconciliation** — settlement pull/import, matching, discrepancy handling + recovery, for all three banks.

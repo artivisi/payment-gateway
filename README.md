@@ -15,9 +15,10 @@ This gateway provides one API across many banks, self-hosted, with no per-transa
 
 - **Channel:** Virtual Account, inbound collection.
 - **Banks:** any bank with an adapter. Adapters for real banks are built from those banks' own
-  integration specifications and live in private assemblies; this repository ships the adapter seam
-  and a complete worked adapter for an invented bank (SNAP, proprietary REST/JSON and SOAP/XML are
-  all supported shapes).
+  integration specifications and live in private assemblies. This repository ships the adapter seam,
+  the SNAP 1.0.2 layer (a public BI/ASPI standard, so it is shared rather than copied per bank), and
+  two worked adapters for invented banks, one proprietary REST/JSON and one SNAP. SOAP/XML is a
+  supported shape too.
 - **Out of scope:** QRIS (percentage MDR is prohibitive for enrollment-scale amounts; flat VA pricing fits that case), outbound disbursement (separate product), credit cards, e-wallets.
 
 ## VA hosting models
@@ -31,16 +32,18 @@ Selected per escrow account; both supported:
 
 A **charge** is one bill — a single amount owed by one payer. The type is set per charge:
 
-- **Open** — persistent, free amount, accepts repeated payments.
+- **Open** — persistent, free amount, accepts repeated payments; it never auto-completes.
 - **Closed** — fixed amount, single payment, closes on settlement.
-- **Installment** — repeated payments accumulating up to a target amount.
+
+Billing a target amount over several payments is the client application's concern: it reprices one
+closed charge over time.
 
 ## Pay via any bank
 
 One charge is payable through **1..N sibling virtual accounts**, one per target bank (escrow). The payer can settle at whichever bank is convenient, and the gateway owns the single-debt invariant so consumers never reimplement double-payment prevention:
 
 - **Closed** — the first full payment marks the charge paid and cancels every sibling VA.
-- **Open / Installment** — payments share one cumulative balance across siblings (a partial payment at one bank lowers the remaining due at every other); siblings reprice on their next inquiry; the charge completes when the cumulative reaches the target, then the siblings cancel.
+- **Open** — payments share one cumulative balance across siblings, and the siblings stay active.
 - A near-simultaneous double settlement at two banks is flagged as an overpayment discrepancy for out-of-band refund — never silently accepted.
 
 ## VA number allocation
@@ -99,11 +102,11 @@ flowchart TD
   AR[account-receivable<br/>receivables subledger · gateway consumer]
   subgraph GW[payment-gateway]
     API[Unified API<br/>create / inquiry / cancel]
-    CORE[VA registry · validation · lifecycle<br/>open / closed / installment]
+    CORE[VA registry · allocation · lifecycle<br/>open / closed]
     NOTIF[Notification handler<br/>to consumer webhooks]
     RECON[Reconciliation<br/>settlement match · discrepancy · recovery]
     ADMIN[Web admin<br/>escrows · consumers · transactions · recon · audit]
-    ADP[BankProvider adapters<br/>Model 1 / Model 2 · REST/JSON · SOAP/XML]
+    ADP[Bank adapters<br/>Model 1 / Model 2 · SNAP · REST/JSON · SOAP/XML]
   end
   B1[Bank A<br/>SNAP/REST]
   B2[Bank B<br/>REST/JSON]
@@ -140,18 +143,22 @@ Implemented:
 
 - charge + sibling-VA lifecycle and Consumer API
 - webhook delivery (signed, retried, per-consumer isolation)
-- the adapter seam, a fail-loud registry, and a worked demo-bank adapter (real banks: private assemblies)
+- gateway-side VA number allocation, and lookup by either form of the number
+- the adapter seam: a fail-loud registry, declared per-escrow adapter settings (encrypted), typed
+  refusal reasons and replay reporting; two worked adapters (real banks: private assemblies)
+- the SNAP 1.0.2 layer: token, both signature modes, timestamp window, X-EXTERNAL-ID idempotency
+- soft expiry with a sweep that retires VAs
 - reconciliation with CSV import
 - admin UI with operator auth, RBAC and MFA
 
 Open:
 
-- per-bank reconciliation CSV mappings
-- expiry sweep
+- per-bank settlement file mapping and cut-off (deferred: settlement input is a manual portal
+  download today; revisit with a bank that delivers files for automated import)
 - outbound settlement pull (only if a bank offers it)
 - bank-hosted (Model 2) adapters
 
-See [`IMPLEMENTATION-PLAN.md`](IMPLEMENTATION-PLAN.md).
+Design and phase status: [`docs/design/bank-adapter-contract-v2.md`](docs/design/bank-adapter-contract-v2.md).
 
 ## License
 
