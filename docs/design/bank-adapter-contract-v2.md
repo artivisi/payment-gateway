@@ -1,6 +1,6 @@
 # Bank adapter contract v2 — design note and implementation plan
 
-Status: in progress. P1–P4 done 2026-11-19 (branch `adapter-contract-v2`); P5 absorbed.
+Status: P1–P4 done 2026-11-19 (branch `adapter-contract-v2`); P5 absorbed; P6, P7 deferred.
 
 ## Resume here
 
@@ -14,8 +14,8 @@ checkbox and the date when a phase lands; the next session starts at the first u
 | P3 | Declared adapter settings | engine | [x] 2026-11-19 |
 | P4 | SNAP layer in the engine | engine + assembly | [x] 2026-11-19 |
 | P5 | Response profile per SNAP bank | engine + assembly | absorbed (see P5) |
-| P6 | Settlement file mapping | engine + assembly | [ ] |
-| P7 | Settlement cut-off | engine | [ ] |
+| P6 | Settlement file mapping | engine + assembly | deferred 2026-11-19 |
+| P7 | Settlement cut-off | engine | deferred 2026-11-19 |
 | P8 | Fee policy | engine | deferred |
 | P9 | Key rotation | engine | deferred |
 
@@ -221,6 +221,16 @@ so SNAP callbacks are recorded with an empty VA number and reference; and its `s
 Left for a real need: a shared data structure for optional response fields (reason objects, bill
 details, free texts, extra codes inside `additionalInfo`) once a second SNAP bank needs the same
 ones. Until then they are adapter code.
+
+## P6, P7 — deferred (2026-11-19)
+
+Settlement input today is manual: an operator downloads the bank's export from its web portal and
+uploads it. The one live bank's per-payment export is an xlsx with gross amounts, and it is
+incomplete (settled payments are absent from it consistently), so feeding it into the engine's
+reconciliation would report false notified-not-settled rows on every run; an ops script reconciles
+it instead. A declared mapping (P6) and a per-escrow cut-off (P7) pay off only when a bank delivers a
+complete settlement file the engine imports, ideally automatically (SFTP or API). Revisit both, and
+how the cut-off is obtained, with that bank. The sketches below are kept for that.
 
 ## P6 — Settlement file mapping
 
