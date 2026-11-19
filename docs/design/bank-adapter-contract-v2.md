@@ -1,6 +1,6 @@
 # Bank adapter contract v2 — design note and implementation plan
 
-Status: in progress. P1, P2 done 2026-11-19 (branch `adapter-contract-v2`).
+Status: in progress. P1–P3 done 2026-11-19 (branch `adapter-contract-v2`).
 
 ## Resume here
 
@@ -11,7 +11,7 @@ checkbox and the date when a phase lands; the next session starts at the first u
 |---|---|---|---|
 | P1 | Typed inquiry/payment outcome | engine + assembly | [x] 2026-11-19 |
 | P2 | Lookup by interbank form | engine | [x] 2026-11-19 |
-| P3 | Declared adapter settings | engine | [ ] |
+| P3 | Declared adapter settings | engine | [x] 2026-11-19 |
 | P4 | SNAP layer in the engine | engine + assembly | [ ] |
 | P5 | Response profile per SNAP bank | engine + assembly | [ ] |
 | P6 | Settlement file mapping | engine + assembly | [ ] |
@@ -136,27 +136,39 @@ No adapter in the assembly stripped prefixes, so nothing was removed there.
 
 ## P3 — Declared adapter settings
 
-**Change.**
-- `BankAdapter.settings()` returns a list of `SettingSpec(key, type, required, secret, allowed)`.
-  Types: `STRING`, `INTEGER`, `DURATION`, `ENUM` (with allowed values), `PEM_PUBLIC_KEY`.
-- `escrow_account.adapter_settings jsonb` (migration V13), validated against the adapter's
-  declaration on create, update and enable, and for every enabled escrow at startup in
-  `BankAdapterRegistry`. Errors name the escrow, the key and the problem.
-- `EscrowAccount.setting(key)` returns the value or throws; there is no optional getter for a
-  required key.
-- Admin escrow form renders the adapter's declared fields. `secret` values are write-only in the
-  UI, masked in audit events, and never logged.
+**Done 2026-11-19 (as built).**
+- `BankAdapter.settings()` returns `List<SettingSpec(key, type, required, secret, allowed,
+  description)>`; no default method, so every adapter states its list, empty when it needs none.
+  Types: `STRING`, `INTEGER`, `DURATION`, `ENUM`, `PEM_PUBLIC_KEY`.
+- `escrow_account.adapter_settings`: **one AES-GCM encrypted JSON document** through the existing
+  secret cipher, not `jsonb`. Which keys are secret is the adapter's knowledge and a JPA converter
+  cannot ask it, so the whole document is encrypted; settings are never queried by content.
+- Migration **V14 is a Flyway Java migration** (`config.migration.V14__escrow_adapter_settings`,
+  a Spring bean): every existing escrow needs an *encrypted* empty document and the key lives in
+  the application. Backfill is tested against a schema migrated to V13 with a row in it.
+- `AdapterSettings` checks an escrow against its adapter. Unknown keys and malformed values are
+  always refused; missing required values are refused for an enabled escrow (create, enable, update
+  while enabled) and allowed for a disabled one. Refusals name escrow, provider and key, and never
+  echo the value.
+- Creating an escrow now requires its adapter in the build (an escrow is created enabled). Before,
+  the API accepted one for an absent provider and the next restart refused to boot.
+- Startup: `BankAdapterRegistry.afterSingletonsInstantiated()` checks every enabled escrow and
+  reports all failures at once. Not `@PostConstruct`: loading the entity decrypts, and the cipher
+  registers itself in another bean's `@PostConstruct`.
+- `EscrowAccount.setting(key)` returns the value or throws.
+- Secrets are write-only: a secret left blank on update keeps its stored value (the rule
+  `clientSecret` already follows); any other blank removes the setting. The audit log records the
+  set of keys, never values. The API response carries `adapterSettingKeys` only, never a value.
+- **API change:** `adapterSettings` is a required field of the escrow create and update requests
+  (`{}` when the adapter declares none). No ops script in the deploy repo calls these endpoints.
+- Admin forms render the declared fields as `setting.<key>`; the create form swaps them by HTMX when
+  the provider changes. An `ENUM` starts on an empty option, never a preselected value.
 
-**Out of scope here.** Moving `partnerId`, `channelId`, `clientSecret`, keys and endpoints into
-settings. They move in P4 for SNAP escrows only, after checking production for escrows that use
-them. Columns are dropped in a later release, never in the same one.
+Not done here: moving `partnerId`, `channelId` and the key columns into settings (P4, SNAP escrows
+only, after checking production), and dropping those columns (a later release).
 
-An adapter that needs no settings declares an empty list; its escrows must then carry no
-settings, so a value left over from another provider is refused rather than ignored.
-
-**Tests.** Startup refusal for a missing required setting on an enabled escrow; enable refused
-with a named error; a disabled escrow with incomplete settings does not block startup; a secret
-never appears in the audit log or the API response.
+Noticed, out of scope: `EscrowResolver` considers disabled escrows as candidates, so a retired
+escrow sharing a number space can make resolution ambiguous.
 
 ## P4 — SNAP layer in the engine
 

@@ -69,7 +69,7 @@ class VaInterbankFormIntegrationTest extends AbstractIntegrationTest {
                 code, "demo", HostingModel.SELF_HOSTED, TransportProtocol.REST_JSON,
                 AuthScheme.PROPRIETARY, EscrowEnvironment.SANDBOX, null, null, null, null, null, null, null, null,
                 "930900111", "Operator Settlement", "93099", PREFIX, 10, null, null, null,
-                VaAllocationStrategy.PAYER_ENCODED, 1, PayerPadding.LEFT, interbankPrefix));
+                VaAllocationStrategy.PAYER_ENCODED, 1, PayerPadding.LEFT, interbankPrefix, java.util.Map.of()));
     }
 
     private void createCharge(EscrowAccount target, String number, String reference) {

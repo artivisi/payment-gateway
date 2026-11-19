@@ -1,5 +1,6 @@
 package com.artivisi.paymentgateway.entity;
 
+import com.artivisi.paymentgateway.config.AdapterSettingsConverter;
 import com.artivisi.paymentgateway.config.SecretConverter;
 import jakarta.persistence.Convert;
 import jakarta.persistence.Entity;
@@ -14,6 +15,7 @@ import org.hibernate.annotations.UpdateTimestamp;
 import org.hibernate.annotations.UuidGenerator;
 
 import java.time.Instant;
+import java.util.Map;
 import java.math.BigDecimal;
 
 /**
@@ -106,6 +108,15 @@ public class EscrowAccount {
      */
     private String interbankPrefix;
 
+    /**
+     * What this escrow's adapter declares it needs beyond the columns above (see
+     * {@code BankAdapter.settings()}), checked against that declaration on create, update, enable
+     * and startup. Encrypted at rest as a whole. Never null: an adapter that needs nothing has an
+     * empty map.
+     */
+    @Convert(converter = AdapterSettingsConverter.class)
+    private Map<String, String> adapterSettings = new java.util.TreeMap<>();
+
     /** Digits the payer key gets, after the prefix and the slot segment have taken theirs. */
     public int payerDigits() {
         return vaDigitLength - vaPrefix.length() - slotDigits;
@@ -123,4 +134,16 @@ public class EscrowAccount {
 
     @UpdateTimestamp
     private Instant updatedAt;
+
+    /**
+     * A declared setting's value. Throws rather than returning null: a read of a setting the adapter
+     * declared required is a read of a value the startup check guaranteed, so its absence is a defect.
+     */
+    public String setting(String key) {
+        String value = adapterSettings.get(key);
+        if (value == null) {
+            throw new IllegalStateException("Escrow " + code + " has no setting " + key);
+        }
+        return value;
+    }
 }

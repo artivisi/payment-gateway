@@ -1,5 +1,8 @@
 package com.artivisi.paymentgateway.service;
 
+import com.artivisi.paymentgateway.adapter.spi.AdapterSettings;
+import com.artivisi.paymentgateway.adapter.spi.BankAdapter;
+import com.artivisi.paymentgateway.adapter.spi.BankAdapterRegistry;
 import com.artivisi.paymentgateway.dto.EscrowAccountRequest;
 import com.artivisi.paymentgateway.dto.EscrowUpdateRequest;
 import com.artivisi.paymentgateway.entity.EscrowAccount;
@@ -18,12 +21,15 @@ public class EscrowAccountService {
     private final EscrowAccountRepository repository;
     private final VirtualAccountRepository virtualAccountRepository;
     private final AuditService auditService;
+    private final BankAdapterRegistry adapters;
 
     public EscrowAccountService(EscrowAccountRepository repository,
-                                VirtualAccountRepository virtualAccountRepository, AuditService auditService) {
+                                VirtualAccountRepository virtualAccountRepository, AuditService auditService,
+                                BankAdapterRegistry adapters) {
         this.repository = repository;
         this.virtualAccountRepository = virtualAccountRepository;
         this.auditService = auditService;
+        this.adapters = adapters;
     }
 
     @Transactional
@@ -59,9 +65,16 @@ public class EscrowAccountService {
         requireUsableLayout(e);
         e.setMerchantTag(request.merchantTag());
         e.setInstitutionTag(request.institutionTag());
+        // An escrow is created enabled, so its adapter must be in this build and every setting it
+        // requires must be here now. Creating one for an absent adapter used to succeed and then stop
+        // the next restart at the registry's startup check.
+        BankAdapter adapter = requireAdapter(e);
+        e.setAdapterSettings(AdapterSettings.merge(java.util.Map.of(), request.adapterSettings(), adapter));
+        AdapterSettings.requireComplete(e, adapter);
         e.setEnabled(true);
         EscrowAccount saved = repository.save(e);
-        auditService.record("ESCROW_CREATED", "EscrowAccount", saved.getId(), "code=" + saved.getCode());
+        auditService.record("ESCROW_CREATED", "EscrowAccount", saved.getId(), "code=" + saved.getCode()
+                + " settings=" + new java.util.TreeSet<>(saved.getAdapterSettings().keySet()));
         return saved;
     }
 
@@ -130,8 +143,28 @@ public class EscrowAccountService {
                     "Number layout is frozen: escrow has VAs allocated under it.");
         }
 
+        // After the provider is settled above: the settings belong to whichever adapter it now names.
+        java.util.Optional<BankAdapter> adapter = adapters.forProvider(e.getProvider());
+        if (adapter.isPresent()) {
+            e.setAdapterSettings(AdapterSettings.merge(e.getAdapterSettings(), request.adapterSettings(), adapter.get()));
+            if (e.isEnabled()) {
+                AdapterSettings.requireComplete(e, adapter.get());
+            } else {
+                AdapterSettings.requireWellFormed(e, adapter.get());
+            }
+        } else if (e.isEnabled()) {
+            throw noAdapter(e);
+        } else if (!request.adapterSettings().isEmpty() || !e.getAdapterSettings().isEmpty()) {
+            // A disabled escrow for a bank this build cannot serve: its settings cannot be checked,
+            // so none are accepted rather than stored unchecked.
+            throw new IllegalArgumentException("Escrow " + e.getCode() + ": no adapter for provider '"
+                    + e.getProvider() + "' in this build, so its settings cannot be checked; present: "
+                    + adapters.adapters().keySet());
+        }
+
         EscrowAccount saved = repository.save(e);
-        auditService.record("ESCROW_UPDATED", "EscrowAccount", id, "code=" + e.getCode());
+        auditService.record("ESCROW_UPDATED", "EscrowAccount", id, "code=" + e.getCode()
+                + " settings=" + new java.util.TreeSet<>(saved.getAdapterSettings().keySet()));
         return saved;
     }
 
@@ -142,10 +175,20 @@ public class EscrowAccountService {
             // An enabled escrow is one the gateway will open VAs through, so this is the last point
             // at which an incomplete layout can be refused before a consumer's charge hits it.
             requireCompleteLayout(e);
+            AdapterSettings.requireComplete(e, requireAdapter(e));
         }
         e.setEnabled(enabled);
         repository.save(e);
         auditService.record(enabled ? "ESCROW_ENABLED" : "ESCROW_DISABLED", "EscrowAccount", id, "code=" + e.getCode());
+    }
+
+    private BankAdapter requireAdapter(EscrowAccount e) {
+        return adapters.forProvider(e.getProvider()).orElseThrow(() -> noAdapter(e));
+    }
+
+    private IllegalArgumentException noAdapter(EscrowAccount e) {
+        return new IllegalArgumentException("Escrow " + e.getCode() + " cannot be enabled: no adapter for provider '"
+                + e.getProvider() + "' in this build; present: " + adapters.adapters().keySet());
     }
 
     private static boolean structuralChanged(EscrowAccount e, EscrowUpdateRequest r) {

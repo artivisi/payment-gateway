@@ -16,7 +16,9 @@
             </div>
             <div>
                 <label class="label" for="provider">Provider</label>
-                <select class="input" id="provider" name="provider">
+                <select class="input" id="provider" name="provider"
+                        th:attr="hx-get=@{/admin/escrow-accounts/settings-fields}"
+                        hx-trigger="change" hx-target="#adapter-settings" hx-swap="outerHTML">
                     <option th:each="p : ${providers}" th:value="${p}" th:text="${p}"></option>
                 </select>
             </div>
@@ -135,6 +137,13 @@
                     <textarea class="input font-mono text-xs" id="publicKey" name="publicKey" rows="3"></textarea>
                 </div>
             </div>
+        </section>
+
+        <section>
+            <h2 class="mb-3 text-sm font-semibold uppercase tracking-wide text-slate-500">Adapter settings</h2>
+            <p class="mb-3 text-xs text-slate-400">What this provider's adapter needs beyond the fields above.
+                Encrypted at rest; secret ones are never shown again.</p>
+            <div th:replace="~{admin/escrow/settings :: fields}"></div>
         </section>
 
         <section>

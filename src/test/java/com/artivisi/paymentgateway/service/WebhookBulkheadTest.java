@@ -91,7 +91,7 @@ class WebhookBulkheadTest extends AbstractIntegrationTest {
                 "bh-demo-" + n, "demo", HostingModel.SELF_HOSTED, TransportProtocol.REST_JSON, AuthScheme.PROPRIETARY,
                 EscrowEnvironment.SANDBOX, null, null, null, null, null, null, null, null,
                 "900900111", "Operator Settlement", "90099", "900", 10, null, null, null,
-                VaAllocationStrategy.PAYER_ENCODED, 1, PayerPadding.RIGHT, ""));
+                VaAllocationStrategy.PAYER_ENCODED, 1, PayerPadding.RIGHT, "", java.util.Map.of()));
         return new Fixture(consumer, escrow, "900000000" + (n % 10));
     }
 

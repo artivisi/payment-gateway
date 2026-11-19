@@ -59,7 +59,7 @@ class ReconciliationCsvImportTest extends AbstractIntegrationTest {
                     row.get("settlementAccountNumber"), row.get("settlementAccountName"),
                     row.get("companyId"), row.get("vaPrefix"),
                     Integer.parseInt(row.get("vaDigitLength")), null, null, java.math.BigDecimal.ZERO,
-                    VaAllocationStrategy.PAYER_ENCODED, 1, PayerPadding.RIGHT, ""));
+                    VaAllocationStrategy.PAYER_ENCODED, 1, PayerPadding.RIGHT, "", java.util.Map.of()));
             escrows.put(escrow.getCode(), escrow);
         }
 

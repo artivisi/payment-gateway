@@ -1,6 +1,7 @@
 package com.artivisi.paymentgateway.adapter.demo;
 
 import com.artivisi.paymentgateway.adapter.spi.BankAdapter;
+import com.artivisi.paymentgateway.adapter.spi.SettingSpec;
 import com.artivisi.paymentgateway.dto.AppliedPayment;
 import com.artivisi.paymentgateway.dto.InquiryRejection;
 import com.artivisi.paymentgateway.dto.InquiryResult;
@@ -27,6 +28,7 @@ import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
+import java.util.List;
 import java.util.Locale;
 
 /**
@@ -99,6 +101,12 @@ public class DemoBankController implements BankAdapter {
     @Override
     public String inboundPath() {
         return PATH;
+    }
+
+    /** The invented bank signs with the escrow's client secret; it reads nothing adapter-specific. */
+    @Override
+    public List<SettingSpec> settings() {
+        return List.of();
     }
 
     @PostMapping

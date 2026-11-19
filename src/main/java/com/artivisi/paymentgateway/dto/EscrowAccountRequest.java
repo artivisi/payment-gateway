@@ -44,6 +44,9 @@ public record EscrowAccountRequest(
         @NotNull VaAllocationStrategy allocationStrategy,
         @NotNull @PositiveOrZero Integer slotDigits,
         @NotNull PayerPadding payerPadding,
-        @NotNull String interbankPrefix
+        @NotNull String interbankPrefix,
+        // What the escrow's adapter declares (BankAdapter.settings()); empty when it declares none.
+        // On update, a secret setting left blank keeps its stored value.
+        @NotNull java.util.Map<String, String> adapterSettings
 ) {
 }

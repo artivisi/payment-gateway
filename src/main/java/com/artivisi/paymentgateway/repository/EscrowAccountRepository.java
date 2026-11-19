@@ -17,6 +17,9 @@ public interface EscrowAccountRepository extends JpaRepository<EscrowAccount, St
 
     List<EscrowAccount> findByProvider(String provider);
 
+    /** Enabled escrows as entities. Decrypts credentials: callers must run after SecretCipher is registered. */
+    List<EscrowAccount> findByEnabledTrue();
+
     /**
      * Code and provider of every enabled escrow, read without materialising the entity. Loading it
      * decrypts the credentials, which needs {@code SecretCipher} registered first — a startup check

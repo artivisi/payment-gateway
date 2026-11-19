@@ -37,6 +37,9 @@ class BankIpAllowlistIntegrationTest extends AbstractIntegrationTest {
                 @Override public String provider() { return "second-bank"; }
                 @Override public HostingModel hostingModel() { return HostingModel.SELF_HOSTED; }
                 @Override public String inboundPath() { return "/api/bank/second-bank"; }
+                @Override public java.util.List<com.artivisi.paymentgateway.adapter.spi.SettingSpec> settings() {
+                    return java.util.List.of();
+                }
             };
         }
     }

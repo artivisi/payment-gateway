@@ -29,7 +29,9 @@
         <section class="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
                 <label class="label">Provider</label>
-                <select th:if="${!structuralLocked}" class="input" name="provider" data-testid="provider">
+                <select th:if="${!structuralLocked}" class="input" name="provider" data-testid="provider"
+                        th:attr="hx-get=@{/admin/escrow-accounts/settings-fields}"
+                        hx-trigger="change" hx-target="#adapter-settings" hx-swap="outerHTML">
                     <option th:each="p : ${providers}" th:value="${p}" th:text="${p}"
                             th:selected="${escrow.provider == p}">p</option>
                 </select>
@@ -192,6 +194,13 @@
                               th:text="${escrow.publicKey}"></textarea>
                 </div>
             </div>
+        </section>
+
+        <section>
+            <h2 class="mb-3 text-sm font-semibold uppercase tracking-wide text-slate-500">Adapter settings</h2>
+            <p class="mb-3 text-xs text-slate-400">What this provider's adapter needs beyond the fields above.
+                Encrypted at rest; secret ones are never shown again.</p>
+            <div th:replace="~{admin/escrow/settings :: fields}"></div>
         </section>
 
         <section>

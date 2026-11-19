@@ -17,6 +17,7 @@ class RegistryIntegrationTest extends AbstractIntegrationTest {
         Map<String, Object> body = new HashMap<>();
         body.put("code", code);
         body.put("provider", "demo");
+        body.put("adapterSettings", java.util.Map.of());
         body.put("hostingModel", "SELF_HOSTED");
         body.put("transport", "REST_JSON");
         body.put("authScheme", "PROPRIETARY");

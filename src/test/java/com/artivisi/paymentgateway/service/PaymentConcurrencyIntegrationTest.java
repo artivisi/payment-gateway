@@ -85,7 +85,7 @@ class PaymentConcurrencyIntegrationTest extends AbstractIntegrationTest {
         return new EscrowAccountRequest(code, "demo", HostingModel.SELF_HOSTED, TransportProtocol.REST_JSON,
                 AuthScheme.PROPRIETARY, EscrowEnvironment.SANDBOX, null, null, null, null, null, null, null, null,
                 "910900111", "Operator Settlement", "91099", vaPrefix, 10, null, null, null,
-                VaAllocationStrategy.PAYER_ENCODED, 1, PayerPadding.RIGHT, "");
+                VaAllocationStrategy.PAYER_ENCODED, 1, PayerPadding.RIGHT, "", java.util.Map.of());
     }
 
     @BeforeEach

@@ -1,5 +1,7 @@
 package com.artivisi.paymentgateway.adapter.spi;
 
+import java.util.List;
+
 import com.artivisi.paymentgateway.entity.HostingModel;
 
 /**
@@ -31,4 +33,11 @@ public interface BankAdapter {
 
     /** Where the bank reaches it, for the startup report and the operations runbook. */
     String inboundPath();
+
+    /**
+     * The settings this adapter reads from its escrows, beyond the columns every escrow has. Each
+     * escrow's values are checked against this list on create, update and enable, and at startup.
+     * An adapter that needs none returns an empty list, and its escrows must then carry none.
+     */
+    List<SettingSpec> settings();
 }

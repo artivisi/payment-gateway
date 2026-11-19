@@ -58,7 +58,7 @@ class ExpiryReaperIntegrationTest extends AbstractIntegrationTest {
                 AuthScheme.PROPRIETARY, EscrowEnvironment.SANDBOX,
                 null, null, null, null, null, null, null, null,
                 "900900111", "Operator", "90099", "900", 10, null, null, null,
-                VaAllocationStrategy.PAYER_ENCODED, 1, PayerPadding.RIGHT, ""));
+                VaAllocationStrategy.PAYER_ENCODED, 1, PayerPadding.RIGHT, "", java.util.Map.of()));
         String clientId = "reaper-client-" + n;
         consumerService.create(new ConsumerRequest(
                 "reaper-consumer-" + n, "Test", clientId, "secret-" + n,

@@ -47,7 +47,7 @@ class AuditLoggingIntegrationTest extends AbstractIntegrationTest {
                 "audit-demo-" + n, "demo", HostingModel.SELF_HOSTED, TransportProtocol.REST_JSON,
                 AuthScheme.PROPRIETARY, EscrowEnvironment.SANDBOX, "audit-client", "audit-secret", null, null,
                 null, null, null, null, "950900111", "Operator Settlement", "95099", "950", 10, null, null, null,
-                VaAllocationStrategy.PAYER_ENCODED, 1, PayerPadding.RIGHT, ""));
+                VaAllocationStrategy.PAYER_ENCODED, 1, PayerPadding.RIGHT, "", java.util.Map.of()));
         Consumer consumer = consumerService.create(new ConsumerRequest(
                 "audit-consumer-" + n, "Academic", "audit-consumer-client-" + n, "audit-consumer-secret",
                 "https://hook.example/" + n, ConsumerStatus.ACTIVE));

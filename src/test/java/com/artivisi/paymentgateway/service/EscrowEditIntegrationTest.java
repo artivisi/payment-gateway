@@ -44,7 +44,7 @@ class EscrowEditIntegrationTest extends AbstractIntegrationTest {
                 TransportProtocol.REST_JSON, AuthScheme.PROPRIETARY, EscrowEnvironment.SANDBOX,
                 "cid", secret, null, null, null, null, null, null,
                 "900900111", "Operator Settlement", "90099", "900", 10, null, null, null,
-                VaAllocationStrategy.PAYER_ENCODED, 1, PayerPadding.RIGHT, ""));
+                VaAllocationStrategy.PAYER_ENCODED, 1, PayerPadding.RIGHT, "", java.util.Map.of()));
     }
 
     private EscrowUpdateRequest update(EscrowAccount e, String settlementName, String clientSecret) {
@@ -53,7 +53,7 @@ class EscrowEditIntegrationTest extends AbstractIntegrationTest {
                 null, e.getPublicKey(), e.getSandboxBaseUrl(), e.getProductionBaseUrl(),
                 e.getSettlementAccountNumber(), settlementName, e.getCompanyId(), e.getVaPrefix(),
                 e.getVaDigitLength(), e.getMerchantTag(), e.getInstitutionTag(), e.getSettlementFee(),
-                e.getAllocationStrategy(), e.getSlotDigits(), e.getPayerPadding(), e.getInterbankPrefix());
+                e.getAllocationStrategy(), e.getSlotDigits(), e.getPayerPadding(), e.getInterbankPrefix(), java.util.Map.of());
     }
 
     @Test
@@ -90,7 +90,7 @@ class EscrowEditIntegrationTest extends AbstractIntegrationTest {
                 e.getAuthScheme(), e.getActiveEnvironment(), e.getClientId(), null, null, null, null, null, null, null,
                 e.getSettlementAccountNumber(), e.getSettlementAccountName(), e.getCompanyId(), e.getVaPrefix(),
                 e.getVaDigitLength(), null, null, null,
-                e.getAllocationStrategy(), e.getSlotDigits(), e.getPayerPadding(), e.getInterbankPrefix());
+                e.getAllocationStrategy(), e.getSlotDigits(), e.getPayerPadding(), e.getInterbankPrefix(), java.util.Map.of());
 
         assertThatThrownBy(() -> escrowService.update(e.getId(), changedProvider))
                 .isInstanceOf(IllegalArgumentException.class);
@@ -108,7 +108,7 @@ class EscrowEditIntegrationTest extends AbstractIntegrationTest {
                 HostingModel.SELF_HOSTED, TransportProtocol.REST_JSON, AuthScheme.PROPRIETARY,
                 EscrowEnvironment.SANDBOX, "cid", "s", null, null, null, null, null, null,
                 "900900111", "Operator Settlement", "90099", "", 12, null, null, null,
-                VaAllocationStrategy.PAYER_ENCODED, 2, PayerPadding.RIGHT, ""));
+                VaAllocationStrategy.PAYER_ENCODED, 2, PayerPadding.RIGHT, "", java.util.Map.of()));
         escrowService.setEnabled(e.getId(), false);
         escrowService.setEnabled(e.getId(), true);
         Consumer consumer = consumerService.create(new ConsumerRequest(

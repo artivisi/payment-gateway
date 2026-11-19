@@ -12,7 +12,8 @@ import java.time.Instant;
 
 /**
  * Escrow view for the admin API. Deliberately omits {@code clientSecret} and {@code privateKey} —
- * secrets are never returned.
+ * secrets are never returned. Adapter settings are reported by key only: which of them are secret is
+ * the adapter's knowledge, and a response that never carries a value cannot leak one.
  */
 public record EscrowAccountResponse(
         String id,
@@ -40,6 +41,7 @@ public record EscrowAccountResponse(
         Integer slotDigits,
         PayerPadding payerPadding,
         String interbankPrefix,
+        java.util.List<String> adapterSettingKeys,
         Instant createdAt,
         Instant updatedAt
 ) {
@@ -51,6 +53,7 @@ public record EscrowAccountResponse(
                 e.getSettlementAccountNumber(), e.getSettlementAccountName(), e.getCompanyId(),
                 e.getVaPrefix(), e.getVaDigitLength(), e.getMerchantTag(), e.getInstitutionTag(), e.getSettlementFee(),
                 e.getAllocationStrategy(), e.getSlotDigits(), e.getPayerPadding(), e.getInterbankPrefix(),
+                e.getAdapterSettings().keySet().stream().sorted().toList(),
                 e.getCreatedAt(), e.getUpdatedAt());
     }
 }

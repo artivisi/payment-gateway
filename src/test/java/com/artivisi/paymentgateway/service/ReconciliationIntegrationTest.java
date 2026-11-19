@@ -66,7 +66,7 @@ class ReconciliationIntegrationTest extends AbstractIntegrationTest {
         return new EscrowAccountRequest(code, "demo", HostingModel.SELF_HOSTED, TransportProtocol.REST_JSON,
                 AuthScheme.PROPRIETARY, EscrowEnvironment.SANDBOX, null, null, null, null, null, null, null, null,
                 "930900111", "Operator Settlement", "93099", "930", 10, null, null, fee,
-                VaAllocationStrategy.PAYER_ENCODED, 1, PayerPadding.RIGHT, "");
+                VaAllocationStrategy.PAYER_ENCODED, 1, PayerPadding.RIGHT, "", java.util.Map.of());
     }
 
     @BeforeEach

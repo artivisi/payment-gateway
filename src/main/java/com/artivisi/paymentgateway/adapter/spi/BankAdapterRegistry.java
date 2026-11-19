@@ -29,7 +29,7 @@ import java.util.stream.Collectors;
  * deployed — the previous one had it, so the automatic rollback is a real fix.
  */
 @Component
-public class BankAdapterRegistry {
+public class BankAdapterRegistry implements org.springframework.beans.factory.SmartInitializingSingleton {
 
     private static final Logger log = LoggerFactory.getLogger(BankAdapterRegistry.class);
 
@@ -73,8 +73,31 @@ public class BankAdapterRegistry {
                     + " would be answered with 404 and its payments would never be recorded."
                     + " Adapters present: " + byProvider.keySet());
         }
+
         log.info("Bank adapters present: {}", byProvider.values().stream()
                 .map(a -> a.provider() + " (" + a.hostingModel() + " at " + a.inboundPath() + ")")
                 .toList());
+    }
+
+    /**
+     * Every enabled escrow's settings against its adapter's declaration. Runs after every singleton
+     * exists rather than in {@code @PostConstruct}: the settings are encrypted, and reading them needs
+     * {@code SecretCipher} registered, which another bean's {@code @PostConstruct} cannot rely on. It
+     * still runs before the application accepts traffic, and a refusal still stops startup.
+     */
+    @Override
+    public void afterSingletonsInstantiated() {
+        // Every refusal at once: an operator fixing settings one restart at a time is a slow deploy.
+        List<String> invalid = new java.util.ArrayList<>();
+        for (var escrow : escrowAccounts.findByEnabledTrue()) {
+            try {
+                AdapterSettings.requireComplete(escrow, byProvider.get(escrow.getProvider()));
+            } catch (IllegalArgumentException e) {
+                invalid.add(e.getMessage());
+            }
+        }
+        if (!invalid.isEmpty()) {
+            throw new IllegalStateException("Enabled escrows with invalid adapter settings: " + invalid);
+        }
     }
 }

@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
+<body>
+<!--/* The settings an adapter declares, as form fields named setting.<key>. Swapped in by provider. */-->
+<div th:fragment="fields" id="adapter-settings" data-testid="adapter-settings">
+    <p th:if="${#lists.isEmpty(settingSpecs)}" class="text-xs text-slate-400">
+        This provider's adapter reads no settings beyond the fields above.</p>
+    <div th:unless="${#lists.isEmpty(settingSpecs)}" class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <div th:each="spec : ${settingSpecs}"
+             th:with="name=${'setting.' + spec.key()}, isSet=${settingKeysSet.contains(spec.key())}"
+             th:classappend="${spec.type().name() == 'PEM_PUBLIC_KEY'} ? 'sm:col-span-2'">
+            <label class="label" th:for="${name}">
+                <span th:text="${spec.key()}"></span>
+                <span th:if="${spec.required()}" class="text-red-600">*</span>
+            </label>
+            <select th:if="${spec.type().name() == 'ENUM'}" class="input" th:id="${name}" th:name="${name}">
+                <option value="">—</option>
+                <option th:each="v : ${spec.allowed()}" th:value="${v}" th:text="${v}"
+                        th:selected="${settingValues[spec.key()] == v}"></option>
+            </select>
+            <textarea th:if="${spec.type().name() == 'PEM_PUBLIC_KEY'}" class="input font-mono text-xs" rows="3"
+                      th:id="${name}" th:name="${name}" th:text="${settingValues[spec.key()]}"></textarea>
+            <input th:if="${spec.type().name() != 'ENUM' and spec.type().name() != 'PEM_PUBLIC_KEY'}" class="input"
+                   th:id="${name}" th:name="${name}" th:type="${spec.secret()} ? 'password' : 'text'"
+                   th:value="${spec.secret()} ? '' : ${settingValues[spec.key()]}"/>
+            <p class="mt-1 text-xs text-slate-400">
+                <span th:text="${spec.description()}"></span>
+                <span th:if="${spec.secret() and isSet}"> Set; leave blank to keep it.</span>
+                <span th:if="${spec.secret() and !isSet}"> Not set.</span>
+            </p>
+        </div>
+    </div>
+</div>
+</body>
+</html>

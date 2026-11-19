@@ -62,7 +62,7 @@ class VirtualAccountReuseIntegrationTest extends AbstractIntegrationTest {
                 "reuse-demo-" + n, "demo", HostingModel.SELF_HOSTED, TransportProtocol.REST_JSON,
                 AuthScheme.PROPRIETARY, EscrowEnvironment.SANDBOX, null, null, null, null, null, null, null, null,
                 "920900111", "Operator Settlement", "92099", "920", 10, null, null, null,
-                VaAllocationStrategy.PAYER_ENCODED, 1, PayerPadding.RIGHT, ""));
+                VaAllocationStrategy.PAYER_ENCODED, 1, PayerPadding.RIGHT, "", java.util.Map.of()));
         vaNumber = "920000000" + (n % 10);
     }
 

@@ -121,7 +121,7 @@ class PlaywrightSmokeTest extends AbstractIntegrationTest {
                 code, "demo", HostingModel.SELF_HOSTED, TransportProtocol.REST_JSON,
                 AuthScheme.PROPRIETARY, EscrowEnvironment.SANDBOX, null, null, null, null, null, null, null, null,
                 "900900111", "Settle", "90099", "900", 10, null, null, null,
-                VaAllocationStrategy.PAYER_ENCODED, 1, PayerPadding.RIGHT, "");
+                VaAllocationStrategy.PAYER_ENCODED, 1, PayerPadding.RIGHT, "", java.util.Map.of());
     }
 
     @Test
@@ -321,7 +321,7 @@ class PlaywrightSmokeTest extends AbstractIntegrationTest {
                 // This stub bank keeps nothing, stated explicitly: reconciliation refuses to run
                 // against an escrow whose fee is unknown rather than compare gross against net.
                 java.math.BigDecimal.ZERO,
-                VaAllocationStrategy.PAYER_ENCODED, 1, PayerPadding.RIGHT, ""));
+                VaAllocationStrategy.PAYER_ENCODED, 1, PayerPadding.RIGHT, "", java.util.Map.of()));
 
         try (Playwright playwright = Playwright.create()) {
             Browser browser = playwright.chromium().launch();
@@ -349,7 +349,7 @@ class PlaywrightSmokeTest extends AbstractIntegrationTest {
                 AuthScheme.PROPRIETARY, EscrowEnvironment.SANDBOX, null, null, null, null, null, null, null, null,
                 "9990001234", "Settlement Account", "90001", "941", 10,
                 null, null, new java.math.BigDecimal("2000"),
-                VaAllocationStrategy.PAYER_ENCODED, 1, PayerPadding.RIGHT, ""));
+                VaAllocationStrategy.PAYER_ENCODED, 1, PayerPadding.RIGHT, "", java.util.Map.of()));
         var consumer = consumerService.create(new ConsumerRequest(
                 "pw-claim-c-" + n, "Academic", "pw-claim-cid-" + n, "secret-" + n,
                 "https://hook.example/" + n, ConsumerStatus.ACTIVE));
@@ -406,7 +406,7 @@ class PlaywrightSmokeTest extends AbstractIntegrationTest {
                 AuthScheme.PROPRIETARY, EscrowEnvironment.SANDBOX, null, null, null, null, null, null, null, null,
                 "9990001234", "Settlement Account", "90001", "942", 10,
                 null, null, new java.math.BigDecimal("2000"),
-                VaAllocationStrategy.PAYER_ENCODED, 1, PayerPadding.RIGHT, ""));
+                VaAllocationStrategy.PAYER_ENCODED, 1, PayerPadding.RIGHT, "", java.util.Map.of()));
         var consumer = consumerService.create(new ConsumerRequest(
                 "pw-disc-c-" + n, "Academic", "pw-disc-cid-" + n, "secret-" + n,
                 "https://hook.example/" + n, ConsumerStatus.ACTIVE));
@@ -449,7 +449,7 @@ class PlaywrightSmokeTest extends AbstractIntegrationTest {
                 AuthScheme.PROPRIETARY, EscrowEnvironment.SANDBOX, null, null, null, null, null, null, null, null,
                 "9990001234", "Settlement Account", "90001", "943", 10,
                 null, null, new java.math.BigDecimal("2000"),
-                VaAllocationStrategy.PAYER_ENCODED, 1, PayerPadding.RIGHT, ""));
+                VaAllocationStrategy.PAYER_ENCODED, 1, PayerPadding.RIGHT, "", java.util.Map.of()));
         var consumer = consumerService.create(new ConsumerRequest(
                 "pw-audit-c-" + n, "Academic", "pw-audit-cid-" + n, "secret-" + n,
                 "https://hook.example/" + n, ConsumerStatus.ACTIVE));

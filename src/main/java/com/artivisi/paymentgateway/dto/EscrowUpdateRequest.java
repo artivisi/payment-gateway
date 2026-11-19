@@ -1,5 +1,7 @@
 package com.artivisi.paymentgateway.dto;
 
+import jakarta.validation.constraints.NotNull;
+
 import com.artivisi.paymentgateway.entity.AuthScheme;
 import com.artivisi.paymentgateway.entity.EscrowEnvironment;
 import com.artivisi.paymentgateway.entity.HostingModel;
@@ -38,6 +40,9 @@ public record EscrowUpdateRequest(
         VaAllocationStrategy allocationStrategy,
         Integer slotDigits,
         PayerPadding payerPadding,
-        String interbankPrefix
+        String interbankPrefix,
+        // What the escrow's adapter declares (BankAdapter.settings()); empty when it declares none.
+        // A secret setting left blank keeps its stored value.
+        @NotNull java.util.Map<String, String> adapterSettings
 ) {
 }
