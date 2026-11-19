@@ -9,7 +9,6 @@ import com.artivisi.paymentgateway.entity.VirtualAccount;
 import com.artivisi.paymentgateway.entity.VirtualAccountStatus;
 import com.artivisi.paymentgateway.exception.InquiryRejectedException;
 import com.artivisi.paymentgateway.exception.NotFoundException;
-import com.artivisi.paymentgateway.repository.VirtualAccountRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -29,17 +28,17 @@ import java.util.List;
 @Service
 public class InquiryService {
 
-    private final VirtualAccountRepository virtualAccountRepository;
+    private final VaNumberResolver vaNumberResolver;
 
-    public InquiryService(VirtualAccountRepository virtualAccountRepository) {
-        this.virtualAccountRepository = virtualAccountRepository;
+    public InquiryService(VaNumberResolver vaNumberResolver) {
+        this.vaNumberResolver = vaNumberResolver;
     }
 
     @Transactional(readOnly = true)
     public InquiryResult inquire(EscrowAccount escrow, String vaNumber) {
         // Numbers are reusable: prefer the ACTIVE generation; a retired-only number is not payable.
-        List<VirtualAccount> generations = virtualAccountRepository
-                .findByEscrowAccountIdAndVaNumberOrderByCreatedAtDesc(escrow.getId(), vaNumber);
+        // Either form the payer was given: the VA number or its interbank form.
+        List<VirtualAccount> generations = vaNumberResolver.generations(escrow, vaNumber);
         if (generations.isEmpty()) {
             throw new InquiryRejectedException(InquiryRejection.VA_NOT_FOUND, "VA not found: " + vaNumber);
         }

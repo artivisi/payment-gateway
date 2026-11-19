@@ -1,6 +1,6 @@
 # Bank adapter contract v2 — design note and implementation plan
 
-Status: in progress. P1 done 2026-11-19 (branch `adapter-contract-v2`).
+Status: in progress. P1, P2 done 2026-11-19 (branch `adapter-contract-v2`).
 
 ## Resume here
 
@@ -10,7 +10,7 @@ checkbox and the date when a phase lands; the next session starts at the first u
 | Phase | Scope | Repo | Status |
 |---|---|---|---|
 | P1 | Typed inquiry/payment outcome | engine + assembly | [x] 2026-11-19 |
-| P2 | Lookup by interbank form | engine | [ ] |
+| P2 | Lookup by interbank form | engine | [x] 2026-11-19 |
 | P3 | Declared adapter settings | engine | [ ] |
 | P4 | SNAP layer in the engine | engine + assembly | [ ] |
 | P5 | Response profile per SNAP bank | engine + assembly | [ ] |
@@ -111,10 +111,17 @@ not the message text.
 
 ## P2 — Lookup by interbank form
 
-**Change.** Inquiry and payment resolve a number within the escrow by `vaNumber` or
-`interbankVaNumber`. Both are already stored on the VA. Index `interbank_va_number` per escrow.
-If one input matches a VA by `vaNumber` and a different VA by `interbankVaNumber`, refuse loudly:
-that is a layout error, never a choice.
+**Change (as built).** `VaNumberResolver` serves inquiry, payment and reversal. One query matches
+the input against `vaNumber` or `interbankVaNumber`; when it matched only the interbank form, a
+second query loads every generation of the resolved number, because generations allocated before the
+interbank form was stored carry none and idempotency must see them all. An input that resolves to
+more than one VA number is refused with `IllegalStateException` naming the escrow: a layout error,
+never a choice. Refusal messages still quote the number as the bank sent it. Reconciliation is
+unchanged; settlement files are normalised by P6.
+
+V13 adds `(escrow, interbank_va_number)` and a full `(escrow, va_number)` index. The only index on
+the number before was the partial ACTIVE-only unique one, which cannot serve a read across
+generations.
 
 **Escrow resolution is unchanged.** `EscrowResolver` keeps matching on prefix and digit length.
 Adapters that resolve the escrow from the number before calling core therefore still refuse an
@@ -122,7 +129,7 @@ interbank-form number at resolution, exactly as today. Accepting the interbank f
 adapter is a separate, deliberate change, because a bank may route an interbank lookup differently
 from a payment.
 
-**Then** remove any per-adapter prefix stripping in the assembly.
+No adapter in the assembly stripped prefixes, so nothing was removed there.
 
 **Tests.** Inquiry and payment by both forms; the ambiguity case refuses; generation rules
 (ACTIVE preferred, idempotency across generations) hold for both forms.

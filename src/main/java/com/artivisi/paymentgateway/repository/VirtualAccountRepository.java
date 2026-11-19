@@ -17,6 +17,16 @@ public interface VirtualAccountRepository extends JpaRepository<VirtualAccount, 
 
     boolean existsByEscrowAccountIdAndVaNumber(String escrowAccountId, String vaNumber);
 
+    /** VAs whose number or stored interbank form is {@code number}, newest first. */
+    @Query("""
+            select va from VirtualAccount va
+            where va.escrowAccount.id = :escrowAccountId
+              and (va.vaNumber = :number or va.interbankVaNumber = :number)
+            order by va.createdAt desc
+            """)
+    List<VirtualAccount> findByEitherForm(@Param("escrowAccountId") String escrowAccountId,
+                                          @Param("number") String number);
+
     Optional<VirtualAccount> findByEscrowAccountIdAndVaNumberAndStatus(
             String escrowAccountId, String vaNumber, VirtualAccountStatus status);
 

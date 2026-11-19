@@ -42,19 +42,22 @@ public class PaymentApplicationService {
     private final WebhookService webhookService;
     private final ReversalProperties reversalProperties;
     private final AuditService auditService;
+    private final VaNumberResolver vaNumberResolver;
 
     public PaymentApplicationService(VirtualAccountRepository virtualAccountRepository,
                                      ChargeRepository chargeRepository,
                                      PaymentRepository paymentRepository,
                                      WebhookService webhookService,
                                      ReversalProperties reversalProperties,
-                                     AuditService auditService) {
+                                     AuditService auditService,
+                                     VaNumberResolver vaNumberResolver) {
         this.virtualAccountRepository = virtualAccountRepository;
         this.chargeRepository = chargeRepository;
         this.paymentRepository = paymentRepository;
         this.webhookService = webhookService;
         this.reversalProperties = reversalProperties;
         this.auditService = auditService;
+        this.vaNumberResolver = vaNumberResolver;
     }
 
     @Transactional
@@ -79,9 +82,9 @@ public class PaymentApplicationService {
     @Transactional
     public AppliedPayment apply(EscrowAccount escrow, String vaNumber, BigDecimal amount,
                                 String bankReference, Instant transactionTime, String bankJournalNumber) {
-        // Numbers are reusable: several generations may exist, at most one ACTIVE.
-        List<VirtualAccount> generations = virtualAccountRepository
-                .findByEscrowAccountIdAndVaNumberOrderByCreatedAtDesc(escrow.getId(), vaNumber);
+        // Numbers are reusable: several generations may exist, at most one ACTIVE. The bank may send
+        // either form the payer was given.
+        List<VirtualAccount> generations = vaNumberResolver.generations(escrow, vaNumber);
         if (generations.isEmpty()) {
             throw new NotFoundException("VA not found in escrow " + escrow.getCode() + ": " + vaNumber);
         }
@@ -167,8 +170,7 @@ public class PaymentApplicationService {
     public Payment reverse(EscrowAccount escrow, String vaNumber, String bankReference,
                            BigDecimal amount, Instant reversalTime) {
         // The referenced payment may sit on any generation of a reused number.
-        List<VirtualAccount> generations = virtualAccountRepository
-                .findByEscrowAccountIdAndVaNumberOrderByCreatedAtDesc(escrow.getId(), vaNumber);
+        List<VirtualAccount> generations = vaNumberResolver.generations(escrow, vaNumber);
         if (generations.isEmpty()) {
             throw new NotFoundException("VA not found in escrow " + escrow.getCode() + ": " + vaNumber);
         }
