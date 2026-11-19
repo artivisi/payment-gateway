@@ -1,0 +1,220 @@
+# Bank adapter contract v2 — design note and implementation plan
+
+Status: **proposed** (2026-11-19). Nothing below is implemented yet.
+
+## Resume here
+
+Work is done in phases, one commit series per phase, each phase green on its own. Update the
+checkbox and the date when a phase lands; the next session starts at the first unchecked phase.
+
+| Phase | Scope | Repo | Status |
+|---|---|---|---|
+| P1 | Typed inquiry/payment outcome | engine + assembly | [ ] |
+| P2 | Lookup by interbank form | engine | [ ] |
+| P3 | Declared adapter settings | engine | [ ] |
+| P4 | SNAP layer in the engine | engine + assembly | [ ] |
+| P5 | Response profile per SNAP bank | engine + assembly | [ ] |
+| P6 | Settlement file mapping | engine + assembly | [ ] |
+| P7 | Settlement cut-off | engine | [ ] |
+| P8 | Fee policy | engine | deferred |
+| P9 | Key rotation | engine | deferred |
+
+P1 and P2 are independent. P4 needs P1 and P3. P5 needs P4. P6 and P7 are independent of the rest.
+
+## Why
+
+Reviewing a new SNAP bank's specification against the existing SNAP adapter showed that most of
+the questions it raises have generic answers, but the current contract gives them nowhere to go:
+
+- **Core reports outcomes as untyped exceptions.** `InquiryService` throws `NotFoundException` for
+  "no such VA", "VA retired", "charge paid", "charge cancelled" and "charge expired" alike, and
+  `PaymentApplicationService` throws `InvalidPaymentException` for every rejection. An adapter
+  cannot answer a bank's distinct codes for *expired* and *already paid* without parsing messages.
+- **A replayed payment is indistinguishable from a new one.** `apply()` returns the recorded
+  `Payment` either way. Every bank has a code or a convention for "already received"; no adapter
+  can use it accurately.
+- **Escrow settings only fit banks that all need the same fields.** `EscrowAccount` has one column
+  per setting. `partnerId` and `channelId` exist for SNAP banks and nothing reads them. A setting
+  only one protocol needs would become a column every escrow carries, and the no-defaults rule
+  would force a value onto escrows of banks that have no use for it.
+- **SNAP is a public standard, and its implementation sits in the private assembly.** Token
+  issuance, signature verification, `X-EXTERNAL-ID` handling, response-code structure and field
+  padding come from BI/ASPI SNAP 1.0.2, not from any bank. The next SNAP bank would copy it.
+- **Settlement import accepts only the gateway's own canonical CSV.** Each bank's export has to
+  be converted by hand before import.
+
+## Principles
+
+1. **Core speaks canonical outcomes; the bank's vocabulary is a table.** Core returns a closed set
+   of outcomes. Each adapter maps every outcome to its bank's response. The mapping is data and is
+   checked to be exhaustive at startup.
+2. **Shared protocol code is a catalogue, selected by id.** A protocol variation (a signature
+   method, a padding rule) is implemented once and chosen per escrow by id. It is never copied into
+   a bank adapter.
+3. **Settings are declared by whoever needs them, and required only there.** An adapter declares
+   the settings it reads. An escrow stores values for its adapter's declaration. A missing or
+   invalid required value refuses the escrow at enable time and refuses startup for an enabled
+   escrow. Nothing is defaulted.
+4. **A claim is owned; the owner retrying is not a duplicate.** Any idempotency claim (a
+   transport request id, a bank reference) is written in the same transaction as the state change
+   it protects and records what it produced. A retry by the same request returns that result.
+5. **Prefer settings and tables over overriding code.** A bank adapter that subclasses or copies
+   shared behaviour stops receiving fixes to it. Bank-specific code is the last resort, for what
+   cannot be declared.
+6. **Generic stays public; a bank's protocol stays private.** The engine gets the mechanisms. A
+   bank's values (its response table, its settings, its settlement mapping) live with that bank's
+   adapter in the private assembly.
+
+## P1 — Typed inquiry/payment outcome
+
+**Change.**
+- `InquiryRejection` enum: `VA_NOT_FOUND`, `VA_RETIRED`, `CHARGE_PAID`, `CHARGE_CANCELLED`,
+  `CHARGE_EXPIRED`. `InquiryService.inquire()` throws `InquiryRejectedException(reason, message)`.
+- `PaymentRejection` enum: `VA_NOT_FOUND`, `VA_RETIRED`, `CHARGE_PAID`, `CHARGE_CANCELLED`,
+  `CHARGE_EXPIRED`, `AMOUNT_MISMATCH`, `AMOUNT_NOT_POSITIVE`. `apply()` throws
+  `PaymentRejectedException(reason, message)`.
+- `apply()` returns `PaymentResult(Payment payment, boolean replayed)`. `replayed` is true on both
+  idempotency hits (before and after the charge lock).
+- `reverse()` keeps its current exceptions; reversal is out of scope here.
+
+**Callers.** Demo adapter (this repo) and every adapter in the assembly. Reconciliation recovery
+calls `apply()` too: it must treat `replayed` as "already recorded". The return-type change breaks
+the assembly build, which is intended: the assembly update ships the same day.
+
+**Live adapters keep their wire behaviour.** An adapter already serving production maps every new
+outcome to exactly the response it sends today, including a replayed payment answered as the
+original success. P1 is a refactor for them. Using a more precise code for one reason is a separate,
+deliberate change per bank, decided against that bank's expected behaviour.
+
+**Transition safety.** `InquiryRejectedException` extends `NotFoundException`, and
+`PaymentRejectedException` extends `InvalidPaymentException` for amount, paid, cancelled, expired
+and retired reasons and `NotFoundException` for `VA_NOT_FOUND`, so an adapter that still catches
+the old types answers exactly as before instead of letting a new exception escape as a 500.
+Remove the inheritance once every adapter catches the new types.
+
+**Tests.** Demo adapter end-to-end: one case per rejection reason, plus a replayed notification
+answered with the demo bank's "already received" code. Existing payment tests assert the reason,
+not the message text.
+
+**Done when** no adapter or service inspects an exception message to decide a response.
+
+## P2 — Lookup by interbank form
+
+**Change.** Inquiry and payment resolve a number within the escrow by `vaNumber` or
+`interbankVaNumber`. Both are already stored on the VA. Index `interbank_va_number` per escrow.
+If one input matches a VA by `vaNumber` and a different VA by `interbankVaNumber`, refuse loudly:
+that is a layout error, never a choice.
+
+**Escrow resolution is unchanged.** `EscrowResolver` keeps matching on prefix and digit length.
+Adapters that resolve the escrow from the number before calling core therefore still refuse an
+interbank-form number at resolution, exactly as today. Accepting the interbank form for such an
+adapter is a separate, deliberate change, because a bank may route an interbank lookup differently
+from a payment.
+
+**Then** remove any per-adapter prefix stripping in the assembly.
+
+**Tests.** Inquiry and payment by both forms; the ambiguity case refuses; generation rules
+(ACTIVE preferred, idempotency across generations) hold for both forms.
+
+## P3 — Declared adapter settings
+
+**Change.**
+- `BankAdapter.settings()` returns a list of `SettingSpec(key, type, required, secret, allowed)`.
+  Types: `STRING`, `INTEGER`, `DURATION`, `ENUM` (with allowed values), `PEM_PUBLIC_KEY`.
+- `escrow_account.adapter_settings jsonb` (migration V13), validated against the adapter's
+  declaration on create, update and enable, and for every enabled escrow at startup in
+  `BankAdapterRegistry`. Errors name the escrow, the key and the problem.
+- `EscrowAccount.setting(key)` returns the value or throws; there is no optional getter for a
+  required key.
+- Admin escrow form renders the adapter's declared fields. `secret` values are write-only in the
+  UI, masked in audit events, and never logged.
+
+**Out of scope here.** Moving `partnerId`, `channelId`, `clientSecret`, keys and endpoints into
+settings. They move in P4 for SNAP escrows only, after checking production for escrows that use
+them. Columns are dropped in a later release, never in the same one.
+
+An adapter that needs no settings declares an empty list; its escrows must then carry no
+settings, so a value left over from another provider is refused rather than ignored.
+
+**Tests.** Startup refusal for a missing required setting on an enabled escrow; enable refused
+with a named error; a disabled escrow with incomplete settings does not block startup; a secret
+never appears in the audit log or the API response.
+
+## P4 — SNAP layer in the engine
+
+**Change.** New package `adapter/snap` in the engine, bank-neutral:
+- `SnapTokenService`, token endpoint support (`access-token/b2b`, RSA-signed request, 900 s TTL).
+- Signature verifiers as a catalogue selected by the escrow setting `snap.signature`:
+  `hmac-sha512` (symmetric, uses the access token) and `rsa-sha256` (asymmetric). Both accept
+  Base64 and uppercase hex, as the standard allows.
+- `X-TIMESTAMP` parsed (with or without milliseconds, offset required). A request outside
+  `snap.timestampWindow` is refused.
+- `X-PARTNER-ID` and `CHANNEL-ID` checked against `snap.partnerId` and `snap.channelId`.
+- `X-EXTERNAL-ID` claim written **in the same transaction** as the inquiry/payment, owned by the
+  resulting payment. The same external id from the same request returns the recorded response;
+  the same id with a different body is a conflict. This fixes the current behaviour, where the
+  claim commits first and a retry after a failure is refused forever.
+- Field normalisation: strip padding from `partnerServiceId` and `virtualAccountNo` on input;
+  pad on output to `snap.partnerServiceIdWidth` with spaces (SNAP 1.0.2).
+- `virtualAccountTrxType` from `ChargeType`: `CLOSED` → `C`, `OPEN` → `O`.
+- Generic SNAP VA request/response records (SNAP 1.0.2 field set), service codes 24/25/73, and
+  the 7-digit response-code structure.
+- Bring back `docs/snap/snap-1.0.2.json` (derived index of the public standard, sources stay
+  gitignored) and the `@SnapSpec` coverage check.
+
+A SNAP bank adapter in the assembly becomes: provider, inbound path, declared settings, response
+profile (P5), settlement mapping (P6), and code only for what the profile cannot express.
+
+**Governance before merging.** Grep everything moved for bank names, bank-issued identifiers,
+BINs, endpoint hosts, sample payloads copied from a bank document, and figures. Comments that
+explain a choice by citing one bank's behaviour are rewritten in terms of the standard.
+
+**Tests.** End-to-end against a SNAP flavour of the demo bank: token, inquiry, payment, both
+signature modes and both encodings, timestamp window, external-id retry after a forced failure
+(must be processed), external-id reuse with a different body (conflict).
+
+## P5 — Response profile per SNAP bank
+
+**Change.** `SnapResponseProfile`, declared by each SNAP adapter:
+- outcome → (`responseCode`, `responseMessage`, optional extra fields) for every `InquiryRejection`,
+  every `PaymentRejection`, success, and replayed payment;
+- which optional response fields the bank expects (reason objects, bill details, free texts,
+  extra codes inside `additionalInfo`);
+- name maximum length (truncate on output, never on storage);
+- amount shown for an `OPEN` charge: `ZERO`, `REMAINING` or `TARGET`.
+
+Exhaustiveness is checked at startup: a profile missing any outcome stops the application with
+the adapter and outcome named.
+
+**Tests.** Demo SNAP profile covers every outcome; a deliberately incomplete profile refuses
+startup.
+
+## P6 — Settlement file mapping
+
+**Change.** A `SettlementMapping` declared per adapter (resource in the adapter jar): delimiter,
+header row, column for VA number, reference, journal number, amount, transaction time; date
+pattern and zone; amount format (decimal and grouping separators); rows to skip (balance lines,
+debits). The import endpoint takes the escrow, applies its adapter's mapping and produces the
+existing `SettlementCredit` rows. The current canonical CSV stays as the mapping of the demo bank.
+
+An escrow-level override exists only if one bank's export is shown to differ per account.
+
+**Tests.** A sample export per format, including a malformed row (refused with the row number) and
+an amount in Indonesian grouping (`1.250.000,00`).
+
+## P7 — Settlement cut-off
+
+**Change.** `escrow_account.settlement_cutoff` (local time, `Asia/Jakarta`). The reconciliation
+period for date D runs from the cut-off on D−1 to the cut-off on D. Required before reconciliation
+runs for the escrow; refused, never assumed to be midnight.
+
+**Deployment.** The migration adds the column empty. Every escrow that reconciles today needs its
+cut-off recorded before this release goes out, or its next reconciliation is refused.
+
+## Deferred
+
+- **P8 Fee policy.** `settlementFee` is a flat amount. When a bank charges tiered or percentage
+  fees, introduce a `FeePolicy` interface with `flat` as the core implementation, selected by id.
+  Fee amount stays separate from how reconciliation books it.
+- **P9 Key rotation.** One public key per escrow means a window of failed signatures when a bank
+  rotates. Hold a second key with a validity start, accept either during the overlap.
