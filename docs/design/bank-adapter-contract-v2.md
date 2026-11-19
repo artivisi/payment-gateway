@@ -1,6 +1,6 @@
 # Bank adapter contract v2 — design note and implementation plan
 
-Status: **proposed** (2026-11-19). Nothing below is implemented yet.
+Status: in progress. P1 done 2026-11-19 (branch `adapter-contract-v2`).
 
 ## Resume here
 
@@ -9,7 +9,7 @@ checkbox and the date when a phase lands; the next session starts at the first u
 
 | Phase | Scope | Repo | Status |
 |---|---|---|---|
-| P1 | Typed inquiry/payment outcome | engine + assembly | [ ] |
+| P1 | Typed inquiry/payment outcome | engine + assembly | [x] 2026-11-19 |
 | P2 | Lookup by interbank form | engine | [ ] |
 | P3 | Declared adapter settings | engine | [ ] |
 | P4 | SNAP layer in the engine | engine + assembly | [ ] |
@@ -67,14 +67,22 @@ the questions it raises have generic answers, but the current contract gives the
 
 ## P1 — Typed inquiry/payment outcome
 
-**Change.**
-- `InquiryRejection` enum: `VA_NOT_FOUND`, `VA_RETIRED`, `CHARGE_PAID`, `CHARGE_CANCELLED`,
-  `CHARGE_EXPIRED`. `InquiryService.inquire()` throws `InquiryRejectedException(reason, message)`.
-- `PaymentRejection` enum: `VA_NOT_FOUND`, `VA_RETIRED`, `CHARGE_PAID`, `CHARGE_CANCELLED`,
-  `CHARGE_EXPIRED`, `AMOUNT_MISMATCH`, `AMOUNT_NOT_POSITIVE`. `apply()` throws
-  `PaymentRejectedException(reason, message)`.
-- `apply()` returns `PaymentResult(Payment payment, boolean replayed)`. `replayed` is true on both
+**Change (as built).**
+- `InquiryRejection`: `VA_NOT_FOUND`, `VA_RETIRED`, `CHARGE_PAID`, `CHARGE_CANCELLED`,
+  `CHARGE_EXPIRED`. `InquiryService.inquire()` throws `InquiryRejectedException(reason, message)`,
+  a `NotFoundException`.
+- `PaymentRejection`: `VA_RETIRED`, `CHARGE_PAID`, `CHARGE_CANCELLED`, `CHARGE_EXPIRED`,
+  `AMOUNT_MISMATCH`, `AMOUNT_NOT_POSITIVE`. `apply()` throws `PaymentRejectedException(reason,
+  message)`, an `InvalidPaymentException`. A number unknown to the escrow stays a plain
+  `NotFoundException`: one exception class cannot extend both parents, and that refusal is about
+  the number, not the charge.
+- A retired VA whose charge is paid (a sibling settled it) reports `CHARGE_PAID`, on inquiry and on
+  payment: to the payer the bill is paid, whichever bank's VA settled it.
+- `apply()` returns `AppliedPayment(Payment payment, boolean replayed)`. `replayed` is true on both
   idempotency hits (before and after the charge lock).
+- The replayed payment is loaded with its charge. Before, it came back with a lazy charge, and an
+  adapter reading it after the transaction answered the bank's resend with a 500.
+- Exception messages are unchanged: some adapters send them to their bank verbatim.
 - `reverse()` keeps its current exceptions; reversal is out of scope here.
 
 **Callers.** Demo adapter (this repo) and every adapter in the assembly. Reconciliation recovery
@@ -86,11 +94,14 @@ outcome to exactly the response it sends today, including a replayed payment ans
 original success. P1 is a refactor for them. Using a more precise code for one reason is a separate,
 deliberate change per bank, decided against that bank's expected behaviour.
 
-**Transition safety.** `InquiryRejectedException` extends `NotFoundException`, and
-`PaymentRejectedException` extends `InvalidPaymentException` for amount, paid, cancelled, expired
-and retired reasons and `NotFoundException` for `VA_NOT_FOUND`, so an adapter that still catches
-the old types answers exactly as before instead of letting a new exception escape as a 500.
-Remove the inheritance once every adapter catches the new types.
+**Compatibility.** The new exceptions subclass the old ones permanently, so an adapter that only
+catches `NotFoundException` / `InvalidPaymentException` answers exactly as before instead of letting
+a new type escape as a 500. Adapters that care about the reason map it in an exhaustive `switch`
+with no `default`, so a reason added later breaks their build rather than reaching a bank as the
+wrong code.
+
+**Build note.** After installing a changed engine, build an adapter assembly with `clean`: an
+incremental compile kept stale classes and reported success against the new signatures.
 
 **Tests.** Demo adapter end-to-end: one case per rejection reason, plus a replayed notification
 answered with the demo bank's "already received" code. Existing payment tests assert the reason,

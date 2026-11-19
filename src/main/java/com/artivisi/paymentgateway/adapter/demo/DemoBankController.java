@@ -1,12 +1,16 @@
 package com.artivisi.paymentgateway.adapter.demo;
 
 import com.artivisi.paymentgateway.adapter.spi.BankAdapter;
+import com.artivisi.paymentgateway.dto.AppliedPayment;
+import com.artivisi.paymentgateway.dto.InquiryRejection;
 import com.artivisi.paymentgateway.dto.InquiryResult;
+import com.artivisi.paymentgateway.dto.PaymentRejection;
 import com.artivisi.paymentgateway.entity.EscrowAccount;
 import com.artivisi.paymentgateway.entity.HostingModel;
 import com.artivisi.paymentgateway.entity.Payment;
-import com.artivisi.paymentgateway.exception.InvalidPaymentException;
+import com.artivisi.paymentgateway.exception.InquiryRejectedException;
 import com.artivisi.paymentgateway.exception.NotFoundException;
+import com.artivisi.paymentgateway.exception.PaymentRejectedException;
 import com.artivisi.paymentgateway.service.BankCallbackRecorder;
 import com.artivisi.paymentgateway.service.EscrowResolver;
 import com.artivisi.paymentgateway.service.InquiryService;
@@ -40,10 +44,16 @@ import java.util.Locale;
  *   <li><b>Authenticate before doing anything.</b> Resolve the escrow first, because the shared
  *       secret lives on it, then check the signature; an adapter that acts first and checks after is
  *       an open payment endpoint.</li>
- *   <li><b>Answer in the bank's vocabulary, never in ours.</b> Core throws
- *       {@link NotFoundException} or {@link InvalidPaymentException}; the bank's switch understands
- *       response codes. Letting an exception escape as an HTTP 500 tells the terminal nothing and
- *       usually makes it retry.</li>
+ *   <li><b>Answer in the bank's vocabulary, never in ours.</b> Core refuses with a reason
+ *       ({@link InquiryRejection}, {@link PaymentRejection}); the bank's switch understands response
+ *       codes. Map every reason in an exhaustive {@code switch}, with no {@code default}, so a reason
+ *       added to core breaks the adapter's build instead of reaching the bank as the wrong code.
+ *       Letting an exception escape as an HTTP 500 tells the terminal nothing and usually makes it
+ *       retry.</li>
+ *   <li><b>Answer a replay the way the bank expects "already received".</b> Core reports a
+ *       notification whose reference it has already recorded as {@link AppliedPayment#replayed()}.
+ *       This bank expects the original success again, with the original payment reference: a bank
+ *       retries when it did not see our answer, and a refusal would read as "not received".</li>
  *   <li><b>Parse the bank's clock, and refuse what you cannot parse.</b> The settlement file is
  *       matched on the bank's own transaction time, so substituting our own arrival time quietly
  *       misfiles payments around midnight and month end.</li>
@@ -122,10 +132,26 @@ public class DemoBankController implements BankAdapter {
             return new DemoBankMessages.Response(DemoBankMessages.Code.OK, "OK",
                     result.vaNumber(), result.billNumber(), result.payerName(), result.description(),
                     result.totalAmount(), result.remainingAmount(), null);
-        } catch (NotFoundException e) {
-            // An expired or cancelled bill is "no such account" to the bank, not an error of ours.
-            return DemoBankMessages.Response.error(DemoBankMessages.Code.UNKNOWN_ACCOUNT, e.getMessage());
+        } catch (InquiryRejectedException e) {
+            return DemoBankMessages.Response.error(inquiryCode(e.reason()), e.getMessage());
         }
+    }
+
+    private static String inquiryCode(InquiryRejection reason) {
+        return switch (reason) {
+            case VA_NOT_FOUND, VA_RETIRED, CHARGE_CANCELLED -> DemoBankMessages.Code.UNKNOWN_ACCOUNT;
+            case CHARGE_PAID -> DemoBankMessages.Code.ALREADY_PAID;
+            case CHARGE_EXPIRED -> DemoBankMessages.Code.EXPIRED;
+        };
+    }
+
+    private static String paymentCode(PaymentRejection reason) {
+        return switch (reason) {
+            case VA_RETIRED, CHARGE_CANCELLED -> DemoBankMessages.Code.UNKNOWN_ACCOUNT;
+            case CHARGE_PAID -> DemoBankMessages.Code.ALREADY_PAID;
+            case CHARGE_EXPIRED -> DemoBankMessages.Code.EXPIRED;
+            case AMOUNT_MISMATCH, AMOUNT_NOT_POSITIVE -> DemoBankMessages.Code.INVALID_AMOUNT;
+        };
     }
 
     private DemoBankMessages.Response payment(EscrowAccount escrow, DemoBankMessages.Request request) {
@@ -151,8 +177,9 @@ public class DemoBankController implements BankAdapter {
                     "amount is not a number: " + request.amount());
         }
         try {
+            // A replay gets the same answer as the first delivery: payment is the recorded one.
             Payment payment = paymentApplicationService.apply(escrow, request.accountNumber(), amount,
-                    request.transactionId(), transactionTime);
+                    request.transactionId(), transactionTime).payment();
             return new DemoBankMessages.Response(DemoBankMessages.Code.OK, "OK",
                     request.accountNumber(), payment.getCharge().getBillNumber(),
                     payment.getCharge().getPayerName(), payment.getCharge().getDescription(),
@@ -161,10 +188,8 @@ public class DemoBankController implements BankAdapter {
                     payment.getId());
         } catch (NotFoundException e) {
             return DemoBankMessages.Response.error(DemoBankMessages.Code.UNKNOWN_ACCOUNT, e.getMessage());
-        } catch (InvalidPaymentException e) {
-            // Wrong amount on a closed bill, a bill already paid, a cancelled one: all the bank's
-            // "amount not acceptable", all refused rather than half-accepted.
-            return DemoBankMessages.Response.error(DemoBankMessages.Code.INVALID_AMOUNT, e.getMessage());
+        } catch (PaymentRejectedException e) {
+            return DemoBankMessages.Response.error(paymentCode(e.reason()), e.getMessage());
         }
     }
 }

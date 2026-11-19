@@ -1,5 +1,7 @@
 package com.artivisi.paymentgateway.service;
 
+import com.artivisi.paymentgateway.dto.AppliedPayment;
+import com.artivisi.paymentgateway.dto.PaymentRejection;
 import com.artivisi.paymentgateway.entity.Charge;
 import com.artivisi.paymentgateway.entity.ChargeStatus;
 import com.artivisi.paymentgateway.entity.EscrowAccount;
@@ -9,6 +11,7 @@ import com.artivisi.paymentgateway.entity.VirtualAccount;
 import com.artivisi.paymentgateway.entity.VirtualAccountStatus;
 import com.artivisi.paymentgateway.entity.WebhookEventType;
 import com.artivisi.paymentgateway.exception.InvalidPaymentException;
+import com.artivisi.paymentgateway.exception.PaymentRejectedException;
 import com.artivisi.paymentgateway.exception.NotFoundException;
 import com.artivisi.paymentgateway.repository.ChargeRepository;
 import com.artivisi.paymentgateway.repository.PaymentRepository;
@@ -55,8 +58,8 @@ public class PaymentApplicationService {
     }
 
     @Transactional
-    public Payment apply(EscrowAccount escrow, String vaNumber, BigDecimal amount,
-                         String bankReference, Instant transactionTime) {
+    public AppliedPayment apply(EscrowAccount escrow, String vaNumber, BigDecimal amount,
+                                String bankReference, Instant transactionTime) {
         return apply(escrow, vaNumber, amount, bankReference, transactionTime, null);
     }
 
@@ -74,8 +77,8 @@ public class PaymentApplicationService {
      * which take a different path, went on passing.
      */
     @Transactional
-    public Payment apply(EscrowAccount escrow, String vaNumber, BigDecimal amount,
-                         String bankReference, Instant transactionTime, String bankJournalNumber) {
+    public AppliedPayment apply(EscrowAccount escrow, String vaNumber, BigDecimal amount,
+                                String bankReference, Instant transactionTime, String bankJournalNumber) {
         // Numbers are reusable: several generations may exist, at most one ACTIVE.
         List<VirtualAccount> generations = virtualAccountRepository
                 .findByEscrowAccountIdAndVaNumberOrderByCreatedAtDesc(escrow.getId(), vaNumber);
@@ -86,7 +89,7 @@ public class PaymentApplicationService {
         // Idempotency: a replayed notification (against any generation) returns the recorded payment.
         Optional<Payment> alreadyRecorded = findByReference(generations, bankReference);
         if (alreadyRecorded.isPresent()) {
-            return alreadyRecorded.get();
+            return new AppliedPayment(alreadyRecorded.get(), true);
         }
 
         // Prefer the ACTIVE generation; otherwise the newest one carries the failure semantics
@@ -107,22 +110,27 @@ public class PaymentApplicationService {
         // READ_COMMITTED gives each statement a fresh snapshot, so the winner's row is visible here.
         Optional<Payment> recordedWhileWaiting = findByReference(generations, bankReference);
         if (recordedWhileWaiting.isPresent()) {
-            return recordedWhileWaiting.get();
+            return new AppliedPayment(recordedWhileWaiting.get(), true);
         }
 
+        // The messages below reach some banks verbatim; the reason is what adapters decide on.
         if (amount == null || amount.signum() <= 0) {
-            throw new InvalidPaymentException("payment amount must be positive");
+            throw new PaymentRejectedException(PaymentRejection.AMOUNT_NOT_POSITIVE,
+                    "payment amount must be positive");
         }
         if (charge.getStatus() == ChargeStatus.CANCELLED) {
-            throw new InvalidPaymentException("charge is cancelled");
+            throw new PaymentRejectedException(PaymentRejection.CHARGE_CANCELLED, "charge is cancelled");
         }
         if (charge.getStatus() == ChargeStatus.EXPIRED
                 || (charge.getExpiresAt() != null && Instant.now().isAfter(charge.getExpiresAt()))) {
-            throw new InvalidPaymentException("charge has expired");
+            throw new PaymentRejectedException(PaymentRejection.CHARGE_EXPIRED, "charge has expired");
         }
         if (va.getStatus() == VirtualAccountStatus.CANCELLED
                 || va.getStatus() == VirtualAccountStatus.EXPIRED) {
-            throw new InvalidPaymentException("virtual account is " + va.getStatus());
+            // A VA retired because a sibling settled the charge is a paid charge to the payer.
+            PaymentRejection reason = charge.getStatus() == ChargeStatus.PAID
+                    ? PaymentRejection.CHARGE_PAID : PaymentRejection.VA_RETIRED;
+            throw new PaymentRejectedException(reason, "virtual account is " + va.getStatus());
         }
 
         switch (charge.getChargeType()) {
@@ -147,7 +155,7 @@ public class PaymentApplicationService {
         }
         auditService.record("PAYMENT_APPLIED", "Payment", saved.getId(),
                 "va=" + vaNumber + " amount=" + amount + " ref=" + bankReference);
-        return saved;
+        return new AppliedPayment(saved, false);
     }
 
     /**
@@ -219,10 +227,11 @@ public class PaymentApplicationService {
 
     private void applyClosed(Charge charge, VirtualAccount paidVa, BigDecimal amount) {
         if (charge.getStatus() == ChargeStatus.PAID) {
-            throw new InvalidPaymentException("charge already paid (duplicate/overpayment)");
+            throw new PaymentRejectedException(PaymentRejection.CHARGE_PAID,
+                    "charge already paid (duplicate/overpayment)");
         }
         if (amount.compareTo(charge.getAmount()) != 0) {
-            throw new InvalidPaymentException(
+            throw new PaymentRejectedException(PaymentRejection.AMOUNT_MISMATCH,
                     "CLOSED charge requires exact amount " + charge.getAmount() + "; got " + amount);
         }
         charge.setCumulativePaid(amount);

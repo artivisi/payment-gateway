@@ -5,20 +5,35 @@ import com.artivisi.paymentgateway.dto.ChargeAccountRequest;
 import com.artivisi.paymentgateway.dto.ConsumerRequest;
 import com.artivisi.paymentgateway.dto.CreateChargeRequest;
 import com.artivisi.paymentgateway.dto.EscrowAccountRequest;
+import com.artivisi.paymentgateway.dto.AppliedPayment;
 import com.artivisi.paymentgateway.entity.AuthScheme;
+import com.artivisi.paymentgateway.dto.AppliedPayment;
 import com.artivisi.paymentgateway.entity.Charge;
+import com.artivisi.paymentgateway.dto.AppliedPayment;
 import com.artivisi.paymentgateway.entity.ChargeStatus;
+import com.artivisi.paymentgateway.dto.AppliedPayment;
 import com.artivisi.paymentgateway.entity.ChargeType;
+import com.artivisi.paymentgateway.dto.AppliedPayment;
 import com.artivisi.paymentgateway.entity.Consumer;
+import com.artivisi.paymentgateway.dto.AppliedPayment;
 import com.artivisi.paymentgateway.entity.ConsumerStatus;
+import com.artivisi.paymentgateway.dto.AppliedPayment;
 import com.artivisi.paymentgateway.entity.EscrowAccount;
+import com.artivisi.paymentgateway.dto.AppliedPayment;
 import com.artivisi.paymentgateway.entity.EscrowEnvironment;
+import com.artivisi.paymentgateway.dto.AppliedPayment;
 import com.artivisi.paymentgateway.entity.HostingModel;
+import com.artivisi.paymentgateway.dto.AppliedPayment;
 import com.artivisi.paymentgateway.entity.PayerPadding;
+import com.artivisi.paymentgateway.dto.AppliedPayment;
 import com.artivisi.paymentgateway.entity.Payment;
+import com.artivisi.paymentgateway.dto.AppliedPayment;
 import com.artivisi.paymentgateway.entity.PaymentStatus;
+import com.artivisi.paymentgateway.dto.AppliedPayment;
 import com.artivisi.paymentgateway.entity.TransportProtocol;
+import com.artivisi.paymentgateway.dto.AppliedPayment;
 import com.artivisi.paymentgateway.entity.VaAllocationStrategy;
+import com.artivisi.paymentgateway.dto.AppliedPayment;
 import com.artivisi.paymentgateway.entity.VirtualAccountStatus;
 import com.artivisi.paymentgateway.exception.InvalidPaymentException;
 import com.artivisi.paymentgateway.repository.ChargeRepository;
@@ -137,8 +152,8 @@ class PaymentConcurrencyIntegrationTest extends AbstractIntegrationTest {
         Charge charge = createCharge(ChargeType.CLOSED, amount);
 
         List<Outcome> outcomes = race(List.of(
-                () -> paymentService.apply(primary, primaryVa, amount, "RACE-the primary escrow-1", Instant.now()),
-                () -> paymentService.apply(altEscrow, altVa, amount, "RACE-the sibling escrow-1", Instant.now())));
+                () -> paymentService.apply(primary, primaryVa, amount, "RACE-the primary escrow-1", Instant.now()).payment(),
+                () -> paymentService.apply(altEscrow, altVa, amount, "RACE-the sibling escrow-1", Instant.now()).payment()));
 
         assertThat(outcomes).filteredOn(o -> o.payment() != null).hasSize(1);
         assertThat(outcomes).filteredOn(o -> o.error() != null).singleElement()
@@ -158,7 +173,7 @@ class PaymentConcurrencyIntegrationTest extends AbstractIntegrationTest {
         Charge charge = createCharge(ChargeType.CLOSED, amount);
 
         Callable<Payment> replay =
-                () -> paymentService.apply(primary, primaryVa, amount, "RACE-REPLAY-1", Instant.now());
+                () -> paymentService.apply(primary, primaryVa, amount, "RACE-REPLAY-1", Instant.now()).payment();
         List<Outcome> outcomes = race(List.of(replay, replay));
 
         // BOTH deliveries must answer with the recorded payment. Rejecting the loser as
@@ -178,7 +193,7 @@ class PaymentConcurrencyIntegrationTest extends AbstractIntegrationTest {
         Charge charge = createCharge(ChargeType.OPEN, new BigDecimal("100000"));
 
         Callable<Payment> replay =
-                () -> paymentService.apply(primary, primaryVa, new BigDecimal("50000"), "RACE-REPLAY-2", Instant.now());
+                () -> paymentService.apply(primary, primaryVa, new BigDecimal("50000"), "RACE-REPLAY-2", Instant.now()).payment();
         List<Outcome> outcomes = race(List.of(replay, replay));
 
         // OPEN accumulates without an already-paid guard, so before the under-lock idempotency
@@ -199,10 +214,12 @@ class PaymentConcurrencyIntegrationTest extends AbstractIntegrationTest {
 
         // The sequential case: the primary escrow re-sends a notification hours after the charge settled. It must
         // still answer 00 with the recorded payment, not 13 "already paid".
-        Payment first = paymentService.apply(primary, primaryVa, amount, "RETRY-1", Instant.now());
-        Payment retry = paymentService.apply(primary, primaryVa, amount, "RETRY-1", Instant.now());
+        AppliedPayment first = paymentService.apply(primary, primaryVa, amount, "RETRY-1", Instant.now());
+        AppliedPayment retry = paymentService.apply(primary, primaryVa, amount, "RETRY-1", Instant.now());
 
-        assertThat(retry.getId()).isEqualTo(first.getId());
+        assertThat(first.replayed()).isFalse();
+        assertThat(retry.replayed()).isTrue();
+        assertThat(retry.payment().getId()).isEqualTo(first.payment().getId());
         Charge reloaded = chargeRepository.findById(charge.getId()).orElseThrow();
         assertThat(reloaded.getStatus()).isEqualTo(ChargeStatus.PAID);
         assertThat(reloaded.getCumulativePaid()).isEqualByComparingTo(amount);

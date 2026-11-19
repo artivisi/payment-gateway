@@ -138,10 +138,38 @@ class DemoBankAdapterIntegrationTest extends AbstractIntegrationTest {
 
         assertThat(paymentsOnTheVa()).as("one payment, recorded exactly once").hasSize(1);
 
-        // The bill is settled, so the number stops answering: the next inquiry is not payable.
+        // The bill is settled, so the number stops answering: the next inquiry says so in the
+        // bank's own "already paid" code, not as an unknown account.
         post(body("inquiry", vaNumber, null, sign(vaNumber, null)))
                 .statusCode(200)
-                .body("responseCode", equalTo("14"));
+                .body("responseCode", equalTo("88"));
+    }
+
+    @Test
+    void aResentNotificationGetsTheOriginalAnswer() {
+        String reference = post(body("payment", vaNumber, AMOUNT, sign(vaNumber, AMOUNT)))
+                .body("responseCode", equalTo("00"))
+                .extract().path("paymentReference");
+
+        post(body("payment", vaNumber, AMOUNT, sign(vaNumber, AMOUNT)))
+                .statusCode(200)
+                .body("responseCode", equalTo("00"))
+                .body("paymentReference", equalTo(reference));
+
+        assertThat(paymentsOnTheVa()).as("the resend records nothing").hasSize(1);
+    }
+
+    @Test
+    void aSecondPaymentOnASettledBillIsAlreadyPaid() {
+        post(body("payment", vaNumber, AMOUNT, sign(vaNumber, AMOUNT))).body("responseCode", equalTo("00"));
+
+        Map<String, Object> another = body("payment", vaNumber, AMOUNT, sign(vaNumber, AMOUNT));
+        another.put("transactionId", "TRX-OTHER-" + vaNumber);
+        post(another)
+                .statusCode(200)
+                .body("responseCode", equalTo("88"));
+
+        assertThat(paymentsOnTheVa()).hasSize(1);
     }
 
     @Test

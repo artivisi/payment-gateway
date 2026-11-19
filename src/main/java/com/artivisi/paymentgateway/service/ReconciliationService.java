@@ -1,5 +1,6 @@
 package com.artivisi.paymentgateway.service;
 
+import com.artivisi.paymentgateway.dto.AppliedPayment;
 import com.artivisi.paymentgateway.exception.InvalidRequestException;
 import com.artivisi.paymentgateway.dto.SettlementAmountBasis;
 import com.artivisi.paymentgateway.dto.SettlementCredit;
@@ -180,14 +181,28 @@ public class ReconciliationService {
                     BigDecimal payerAmount = amountBasis == SettlementAmountBasis.NET_OF_FEE
                             ? credit.amount().add(fee)
                             : credit.amount();
-                    Payment recoveredPayment = recoveryTransaction.execute(status ->
+                    AppliedPayment applied = recoveryTransaction.execute(status ->
                             paymentApplicationService.apply(escrow, credit.vaNumber(),
                                     payerAmount, credit.bankReference(),
                                     credit.transactionTime()));
+                    Payment recoveredPayment = applied.payment();
                     settledPaymentKeys.add(key(recoveredPayment));
-                    recovered++;
-                    discrepancies.add(fromCredit(run, DiscrepancyType.PAID_NOT_NOTIFIED_RECOVERED, credit,
-                            recoveredPayment, "recovered; payment created and webhook forwarded"));
+                    if (applied.replayed()) {
+                        // The bank's notification landed between the lookup above and this call: the
+                        // payment exists, so this is an ordinary match, checked like one.
+                        BigDecimal expected = expected(recoveredPayment, fee, amountBasis);
+                        if (expected.compareTo(credit.amount()) == 0) {
+                            matched++;
+                        } else {
+                            discrepancies.add(fromCredit(run, DiscrepancyType.AMOUNT_MISMATCH, credit,
+                                    recoveredPayment,
+                                    describeExpectation(recoveredPayment, fee, amountBasis, expected, credit)));
+                        }
+                    } else {
+                        recovered++;
+                        discrepancies.add(fromCredit(run, DiscrepancyType.PAID_NOT_NOTIFIED_RECOVERED, credit,
+                                recoveredPayment, "recovered; payment created and webhook forwarded"));
+                    }
                 } catch (RuntimeException e) {
                     discrepancies.add(fromCredit(run, DiscrepancyType.RECOVERY_FAILED, credit, null, e.getMessage()));
                 }

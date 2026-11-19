@@ -294,7 +294,7 @@ class PlaywrightSmokeTest extends AbstractIntegrationTest {
                 payerKeyOf("900", vaNumber), slotKeyOf("900", vaNumber)));
         String bankRef = "BANK-" + n;
         String paymentId = paymentApplicationService.apply(
-                escrow, vaNumber, new BigDecimal("100000"), bankRef, Instant.now()).getId();
+                escrow, vaNumber, new BigDecimal("100000"), bankRef, Instant.now()).payment().getId();
 
         try (Playwright playwright = Playwright.create()) {
             Browser browser = playwright.chromium().launch();

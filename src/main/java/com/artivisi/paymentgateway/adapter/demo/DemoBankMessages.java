@@ -56,6 +56,8 @@ public final class DemoBankMessages {
         public static final String INVALID_SIGNATURE = "63";
         public static final String INVALID_AMOUNT = "13";
         public static final String UNKNOWN_ACTION = "12";
+        public static final String ALREADY_PAID = "88";
+        public static final String EXPIRED = "54";
 
         private Code() {
         }

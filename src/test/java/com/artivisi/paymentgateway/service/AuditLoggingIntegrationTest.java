@@ -55,7 +55,7 @@ class AuditLoggingIntegrationTest extends AbstractIntegrationTest {
                         "audit-ref-" + n, "Student", null, null, ChargeType.CLOSED, new BigDecimal("100000"), null,
                         List.of(new ChargeAccountRequest("audit-demo-" + n)), null, null,
                         payerKeyOf("950", va), slotKeyOf("950", va))).response().id();
-        Payment payment = paymentService.apply(escrow, va, new BigDecimal("100000"), "AUD-R1", Instant.now());
+        Payment payment = paymentService.apply(escrow, va, new BigDecimal("100000"), "AUD-R1", Instant.now()).payment();
 
         assertThat(eventTypes(escrow.getId())).contains("ESCROW_CREATED");
         assertThat(eventTypes(consumer.getId())).contains("CONSUMER_CREATED");

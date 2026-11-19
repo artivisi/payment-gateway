@@ -17,7 +17,17 @@ public interface PaymentRepository extends JpaRepository<Payment, String> {
 
     boolean existsByVirtualAccountIdAndBankReference(String virtualAccountId, String bankReference);
 
-    Optional<Payment> findByVirtualAccountIdAndBankReference(String virtualAccountId, String bankReference);
+    /**
+     * The payment a bank reference already recorded, with its charge loaded. A replayed notification
+     * returns this payment to the adapter, which reads the charge to answer the bank after the
+     * transaction has closed; with a lazy charge that answer was a 500 instead of the original success.
+     */
+    @Query("""
+            select p from Payment p join fetch p.charge
+            where p.virtualAccount.id = :virtualAccountId and p.bankReference = :bankReference
+            """)
+    Optional<Payment> findByVirtualAccountIdAndBankReference(@Param("virtualAccountId") String virtualAccountId,
+                                                             @Param("bankReference") String bankReference);
 
     /**
      * Resolve a payment by the bank's core-banking journal reference.

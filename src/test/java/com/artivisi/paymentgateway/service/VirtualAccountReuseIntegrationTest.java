@@ -79,7 +79,7 @@ class VirtualAccountReuseIntegrationTest extends AbstractIntegrationTest {
     void paidGeneration_reissuedNumber_paysNewChargeAndKeepsReplayIdempotent() {
         String first = createCharge(new BigDecimal("100000"));
         Payment original = paymentService.apply(escrow, vaNumber,
-                new BigDecimal("100000"), "REF-A", Instant.now());
+                new BigDecimal("100000"), "REF-A", Instant.now()).payment();
         assertThat(chargeRepository.findById(first).orElseThrow().getStatus())
                 .isEqualTo(ChargeStatus.PAID);
 
@@ -90,13 +90,13 @@ class VirtualAccountReuseIntegrationTest extends AbstractIntegrationTest {
 
         // Replaying the settled generation's reference returns the original payment untouched.
         Payment replayed = paymentService.apply(escrow, vaNumber,
-                new BigDecimal("100000"), "REF-A", Instant.now());
+                new BigDecimal("100000"), "REF-A", Instant.now()).payment();
         assertThat(replayed.getId()).isEqualTo(original.getId());
         assertThat(chargeRepository.findById(second).orElseThrow().getStatus())
                 .isEqualTo(ChargeStatus.ACTIVE);
 
         Payment paid = paymentService.apply(escrow, vaNumber,
-                new BigDecimal("250000"), "REF-B", Instant.now());
+                new BigDecimal("250000"), "REF-B", Instant.now()).payment();
         assertThat(paid.getCharge().getId()).isEqualTo(second);
         assertThat(chargeRepository.findById(second).orElseThrow().getStatus())
                 .isEqualTo(ChargeStatus.PAID);
@@ -112,7 +112,7 @@ class VirtualAccountReuseIntegrationTest extends AbstractIntegrationTest {
         assertThat(inquiryService.inquire(escrow, vaNumber).remainingAmount())
                 .isEqualByComparingTo("750000");
         Payment payment = paymentService.apply(escrow, vaNumber,
-                new BigDecimal("750000"), "REF-C", Instant.now());
+                new BigDecimal("750000"), "REF-C", Instant.now()).payment();
         assertThat(payment.getCharge().getId()).isEqualTo(second);
     }
 
