@@ -1,5 +1,6 @@
 package com.artivisi.paymentgateway.entity;
 
+import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
@@ -37,6 +38,13 @@ public class ReconciliationRun {
 
     @Enumerated(EnumType.STRING)
     private ReconciliationStatus status;
+
+    @Enumerated(EnumType.STRING)
+    private ReconciliationSource source;
+
+    /** Why a FAILED run failed; null otherwise. */
+    @Column(columnDefinition = "text")
+    private String error;
 
     private Instant startedAt;
 

@@ -6,6 +6,7 @@ import com.artivisi.paymentgateway.entity.PaymentStatus;
 import com.artivisi.paymentgateway.repository.ChargeRepository;
 import com.artivisi.paymentgateway.repository.PaymentRepository;
 import com.artivisi.paymentgateway.repository.ReconciliationDiscrepancyRepository;
+import com.artivisi.paymentgateway.repository.ReconciliationRunRepository;
 import com.artivisi.paymentgateway.web.viewmodel.AttentionItemView;
 import com.artivisi.paymentgateway.web.viewmodel.KpiView;
 import com.artivisi.paymentgateway.web.viewmodel.RecentPaymentView;
@@ -48,12 +49,15 @@ public class DashboardMetricsService {
     private final ChargeRepository chargeRepository;
     private final PaymentRepository paymentRepository;
     private final ReconciliationDiscrepancyRepository discrepancyRepository;
+    private final ReconciliationRunRepository reconciliationRunRepository;
 
     public DashboardMetricsService(ChargeRepository chargeRepository, PaymentRepository paymentRepository,
-                                   ReconciliationDiscrepancyRepository discrepancyRepository) {
+                                   ReconciliationDiscrepancyRepository discrepancyRepository,
+                                   ReconciliationRunRepository reconciliationRunRepository) {
         this.chargeRepository = chargeRepository;
         this.paymentRepository = paymentRepository;
         this.discrepancyRepository = discrepancyRepository;
+        this.reconciliationRunRepository = reconciliationRunRepository;
     }
 
     public List<KpiView> kpis(Instant now) {
@@ -124,6 +128,13 @@ public class DashboardMetricsService {
             items.add(new AttentionItemView("bg-rose-500",
                     recentDiscrepancies + " reconciliation discrepanc" + (recentDiscrepancies == 1 ? "y" : "ies")
                             + " flagged in the last 7 days",
+                    "/admin/reconciliations"));
+        }
+
+        long failedPulls = reconciliationRunRepository.countUnresolvedFailedPulls(now.minus(7, ChronoUnit.DAYS));
+        if (failedPulls > 0) {
+            items.add(new AttentionItemView("bg-rose-500",
+                    plural(failedPulls, "settlement day") + " could not be fetched from the bank",
                     "/admin/reconciliations"));
         }
 

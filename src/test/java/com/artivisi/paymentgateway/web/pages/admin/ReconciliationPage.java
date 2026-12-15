@@ -49,4 +49,13 @@ public class ReconciliationPage {
         page.waitForURL("**/reconciliations");
         return this;
     }
+
+    /** Fetch one day from the bank; the form exists only when an escrow's provider has a settlement source. */
+    public ReconciliationPage pull(String escrowCode, String date) {
+        page.getByTestId("pull-escrow-code").selectOption(escrowCode);
+        page.getByTestId("pull-period").fill(date);
+        page.getByTestId("pull-submit").click();
+        page.waitForURL("**/reconciliations");
+        return this;
+    }
 }

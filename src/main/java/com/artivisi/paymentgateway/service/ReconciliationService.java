@@ -10,6 +10,7 @@ import com.artivisi.paymentgateway.entity.Payment;
 import com.artivisi.paymentgateway.entity.PaymentStatus;
 import com.artivisi.paymentgateway.entity.ReconciliationDiscrepancy;
 import com.artivisi.paymentgateway.entity.ReconciliationRun;
+import com.artivisi.paymentgateway.entity.ReconciliationSource;
 import com.artivisi.paymentgateway.entity.ReconciliationStatus;
 import com.artivisi.paymentgateway.entity.VirtualAccount;
 import com.artivisi.paymentgateway.repository.PaymentRepository;
@@ -47,7 +48,7 @@ public class ReconciliationService {
      * a statement headed "8 July" means the Jakarta day, so a run for that date has to cover the same
      * hours the bank did.
      */
-    private static final ZoneId SETTLEMENT_ZONE = ZoneId.of("Asia/Jakarta");
+    static final ZoneId SETTLEMENT_ZONE = ZoneId.of("Asia/Jakarta");
 
     private final ReconciliationRunRepository runRepository;
     private final ReconciliationDiscrepancyRepository discrepancyRepository;
@@ -98,6 +99,37 @@ public class ReconciliationService {
     public ReconciliationRun reconcile(EscrowAccount escrow, LocalDate period,
                                        List<SettlementCredit> credits, boolean recover,
                                        SettlementAmountBasis amountBasis) {
+        return run(escrow, period, credits, recover, amountBasis, ReconciliationSource.IMPORT);
+    }
+
+    /** Reconcile a list fetched from the bank. Never recovers; see {@link SettlementPullService}. */
+    @Transactional
+    public ReconciliationRun reconcilePulled(EscrowAccount escrow, LocalDate period,
+                                             List<SettlementCredit> credits, SettlementAmountBasis amountBasis) {
+        return run(escrow, period, credits, false, amountBasis, ReconciliationSource.PULL);
+    }
+
+    /** A pull that never produced a result. Its counts stay null: nothing was compared. */
+    @Transactional
+    public ReconciliationRun recordFailedPull(EscrowAccount escrow, LocalDate period, Instant startedAt,
+                                              String error) {
+        ReconciliationRun run = new ReconciliationRun();
+        run.setEscrowAccount(escrow);
+        run.setPeriod(period);
+        run.setSource(ReconciliationSource.PULL);
+        run.setStatus(ReconciliationStatus.FAILED);
+        run.setStartedAt(startedAt);
+        run.setFinishedAt(Instant.now());
+        run.setError(error);
+        ReconciliationRun failed = runRepository.save(run);
+        auditService.record("RECONCILIATION_FAILED", "ReconciliationRun", failed.getId(),
+                "escrow=" + escrow.getCode() + " period=" + period + " source=PULL error=" + error);
+        return failed;
+    }
+
+    private ReconciliationRun run(EscrowAccount escrow, LocalDate period, List<SettlementCredit> credits,
+                                  boolean recover, SettlementAmountBasis amountBasis,
+                                  ReconciliationSource source) {
         // The bank keeps a fee from each payment, so the settlement line is NET and our payment is
         // GROSS. Refuse rather than guess: assuming zero silently reports every row of a fee-charging
         // bank as an amount mismatch, and a report that is wrong about everything gets discarded.
@@ -113,6 +145,7 @@ public class ReconciliationService {
         ReconciliationRun run = new ReconciliationRun();
         run.setEscrowAccount(escrow);
         run.setPeriod(period);
+        run.setSource(source);
         run.setStatus(ReconciliationStatus.PENDING);
         run.setStartedAt(Instant.now());
         run = runRepository.save(run);
@@ -224,7 +257,7 @@ public class ReconciliationService {
         run.setFinishedAt(Instant.now());
         ReconciliationRun completed = runRepository.save(run);
         auditService.record("RECONCILIATION_RUN", "ReconciliationRun", completed.getId(),
-                "escrow=" + escrow.getCode() + " period=" + period + " basis=" + amountBasis
+                "escrow=" + escrow.getCode() + " period=" + period + " source=" + source + " basis=" + amountBasis
                         + " matched=" + matched + " matchedByJournal=" + matchedByJournal
                         + " recovered=" + recovered + " discrepancies=" + discrepancies.size());
         return completed;

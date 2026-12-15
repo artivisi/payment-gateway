@@ -21,6 +21,8 @@
         <div><p class="text-xs text-slate-500">Discrepancies</p><p th:text="${run.discrepancyCount}">0</p></div>
     </div>
 
+    <div th:if="${run.error}" class="flash-error" data-testid="run-error" th:text="${run.error}">error</div>
+
     <h2 class="mb-2 text-sm font-semibold uppercase tracking-wide text-slate-500">Discrepancies</h2>
     <div class="card overflow-hidden">
         <table class="min-w-full divide-y divide-slate-200">
@@ -41,7 +43,7 @@
                 <td class="td font-mono text-xs" th:text="${d.amount} ?: '—'">0</td>
                 <td class="td text-xs text-slate-500" th:text="${d.detail}">detail</td>
             </tr>
-            <tr th:if="${#lists.isEmpty(discrepancies)}">
+            <tr th:if="${#lists.isEmpty(discrepancies) and run.status.name() == 'COMPLETED'}">
                 <td class="td text-slate-400" colspan="5">No discrepancies — clean run.</td>
             </tr>
             </tbody>

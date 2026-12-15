@@ -5,6 +5,7 @@ import com.artivisi.paymentgateway.entity.DiscrepancyType;
 import com.artivisi.paymentgateway.entity.EscrowAccount;
 import com.artivisi.paymentgateway.entity.ReconciliationDiscrepancy;
 import com.artivisi.paymentgateway.entity.ReconciliationRun;
+import com.artivisi.paymentgateway.entity.ReconciliationStatus;
 import com.artivisi.paymentgateway.exception.NotFoundException;
 import com.artivisi.paymentgateway.repository.EscrowAccountRepository;
 import com.artivisi.paymentgateway.repository.ReconciliationDiscrepancyRepository;
@@ -12,6 +13,7 @@ import com.artivisi.paymentgateway.repository.ReconciliationRunRepository;
 import com.artivisi.paymentgateway.service.ReconciliationService;
 import com.artivisi.paymentgateway.dto.SettlementAmountBasis;
 import com.artivisi.paymentgateway.service.SettlementCsvParser;
+import com.artivisi.paymentgateway.service.SettlementPullService;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.stereotype.Controller;
@@ -40,23 +42,27 @@ public class AdminReconciliationController {
     private final EscrowAccountRepository escrowAccountRepository;
     private final ReconciliationService reconciliationService;
     private final SettlementCsvParser settlementCsvParser;
+    private final SettlementPullService settlementPullService;
 
     public AdminReconciliationController(ReconciliationRunRepository runRepository,
                                          ReconciliationDiscrepancyRepository discrepancyRepository,
                                          EscrowAccountRepository escrowAccountRepository,
                                          ReconciliationService reconciliationService,
-                                         SettlementCsvParser settlementCsvParser) {
+                                         SettlementCsvParser settlementCsvParser,
+                                         SettlementPullService settlementPullService) {
         this.runRepository = runRepository;
         this.discrepancyRepository = discrepancyRepository;
         this.escrowAccountRepository = escrowAccountRepository;
         this.reconciliationService = reconciliationService;
         this.settlementCsvParser = settlementCsvParser;
+        this.settlementPullService = settlementPullService;
     }
 
     @GetMapping
     public String list(Model model) {
         model.addAttribute("runs", runRepository.findRecentWithEscrow(PageRequest.of(0, 100)));
         model.addAttribute("escrows", escrowAccountRepository.findAll());
+        model.addAttribute("pullableEscrows", settlementPullService.pullableEscrows());
         return "admin/reconciliation/list";
     }
 
@@ -123,6 +129,29 @@ public class AdminReconciliationController {
         model.addAttribute("discrepancies",
                 discrepancyRepository.findForReview(type, PageRequest.of(0, 500)));
         return "admin/reconciliation/discrepancies";
+    }
+
+    /** Fetch one finished day from the bank and reconcile it now, without waiting for the schedule. */
+    @PostMapping("/pull")
+    public String pull(@RequestParam String escrowCode,
+                       @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate period,
+                       RedirectAttributes redirectAttributes) {
+        try {
+            EscrowAccount escrow = escrowAccountRepository.findByCode(escrowCode)
+                    .orElseThrow(() -> new NotFoundException("escrow not found: " + escrowCode));
+            ReconciliationRun run = settlementPullService.pull(escrow, period);
+            if (run.getStatus() == ReconciliationStatus.FAILED) {
+                redirectAttributes.addFlashAttribute("error",
+                        "Pull failed for " + escrowCode + " " + period + ": " + run.getError());
+            } else {
+                redirectAttributes.addFlashAttribute("message",
+                        "Pulled " + escrowCode + " " + period + ": " + run.getMatchedCount() + " matched, "
+                                + run.getDiscrepancyCount() + " discrepancies. Report only — nothing was recovered.");
+            }
+        } catch (RuntimeException e) {
+            redirectAttributes.addFlashAttribute("error", e.getMessage());
+        }
+        return "redirect:/admin/reconciliations";
     }
 
     @PostMapping("/import")

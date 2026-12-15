@@ -55,6 +55,10 @@ gateway:
       pending-acquire-timeout-ms: 5000
   reversal:
     window-minutes: 60
+  reconciliation:
+    pull:
+      cron: "0 30 3 * * *"      # Asia/Jakarta; fetches finished days from banks that have a SettlementSource
+      catch-up-days: 7         # days looked back for one without a completed pull
   reaper:
     interval-ms: 60000
 

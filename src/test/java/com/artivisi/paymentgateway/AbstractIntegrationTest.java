@@ -70,6 +70,8 @@ public abstract class AbstractIntegrationTest {
         registry.add("gateway.webhook.poll-interval-ms", () -> "3600000");
         // Disable background expiry sweep; tests call ExpiryReaper directly.
         registry.add("gateway.reaper.interval-ms", () -> "3600000");
+        // Disable the nightly settlement pull; tests call SettlementPullService directly.
+        registry.add("gateway.reconciliation.pull.cron", () -> "-");
         // Bootstrap admin (required config) — fail-loud placeholders would otherwise block startup.
         registry.add("gateway.admin.bootstrap.username", () -> "bootstrap-admin");
         registry.add("gateway.admin.bootstrap.password", () -> "bootstrap-pass-0001");

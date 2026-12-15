@@ -232,6 +232,11 @@ it instead. A declared mapping (P6) and a per-escrow cut-off (P7) pay off only w
 complete settlement file the engine imports, ideally automatically (SFTP or API). Revisit both, and
 how the cut-off is obtained, with that bank. The sketches below are kept for that.
 
+**Update 2026-12-15.** The live bank's transaction list turned out to be readable over HTTP, so it is
+fetched instead of uploaded: `SettlementSource` (`adapter/spi`), implemented in the assembly, run
+nightly by `SettlementPullService`, report-only. The list is still incomplete, so a
+`NOTIFIED_NOT_SETTLED` row means "check the statement". P6 and P7 stay deferred for imported files.
+
 ## P6 — Settlement file mapping
 
 **Change.** A `SettlementMapping` declared per adapter (resource in the adapter jar): delimiter,

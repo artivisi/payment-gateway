@@ -6,7 +6,7 @@
 <main class="mx-auto max-w-7xl px-4 py-8" data-testid="reconciliation-list">
     <div class="mb-6">
         <h1 class="page-title">Reconciliation runs</h1>
-        <p class="page-sub">End-of-day settlement matching per escrow account, from the bank's CSV.</p>
+        <p class="page-sub">End-of-day settlement matching per escrow account, from the bank's CSV or fetched from the bank.</p>
     </div>
 
     <div th:if="${message}" class="flash-ok" th:text="${message}"></div>
@@ -55,6 +55,27 @@
             </div>
         </form>
     </div>
+    <div class="card mb-6 p-6" th:unless="${#lists.isEmpty(pullableEscrows)}" data-testid="pull-card">
+        <h2 class="mb-1 text-sm font-semibold uppercase tracking-wide text-slate-500">Fetch from the bank</h2>
+        <p class="mb-4 text-xs text-slate-500">
+            Runs every night for finished days. Report only: it never creates payments.
+        </p>
+        <form th:action="@{/admin/reconciliations/pull}" method="post" class="grid grid-cols-1 gap-4 sm:grid-cols-3">
+            <div>
+                <label class="label" for="pullEscrowCode">Escrow</label>
+                <select class="input" id="pullEscrowCode" name="escrowCode" required data-testid="pull-escrow-code">
+                    <option th:each="e : ${pullableEscrows}" th:value="${e.code}" th:text="${e.code}">code</option>
+                </select>
+            </div>
+            <div>
+                <label class="label" for="pullPeriod">Period (date)</label>
+                <input class="input" id="pullPeriod" name="period" type="date" required data-testid="pull-period"/>
+            </div>
+            <div class="flex items-end">
+                <button type="submit" class="btn-primary" data-testid="pull-submit">Fetch and compare</button>
+            </div>
+        </form>
+    </div>
     <div class="card overflow-x-auto">
         <table class="min-w-full divide-y divide-slate-200">
             <thead class="bg-slate-50">
@@ -62,6 +83,7 @@
                 <th class="th">Created</th>
                 <th class="th">Escrow</th>
                 <th class="th">Period</th>
+                <th class="th">Source</th>
                 <th class="th">Status</th>
                 <th class="th text-right">Matched</th>
                 <th class="th text-right">Recovered</th>
@@ -76,16 +98,18 @@
                 </td>
                 <td class="td" th:text="${r.escrowAccount.code}">escrow</td>
                 <td class="td" th:text="${r.period}">period</td>
-                <td class="td"><span class="badge-muted" th:text="${r.status}">COMPLETED</span></td>
+                <td class="td" th:text="${r.source}">IMPORT</td>
+                <td class="td"><span th:classappend="${r.status.name() == 'FAILED'} ? 'badge-warn' : 'badge-muted'"
+                                     th:text="${r.status}">COMPLETED</span></td>
                 <td class="td text-right" th:text="${r.matchedCount}">0</td>
                 <td class="td text-right text-accent-700" th:text="${r.recoveredCount}">0</td>
                 <td class="td text-right">
-                    <span th:classappend="${r.discrepancyCount > 0} ? 'badge-warn' : 'badge-muted'"
+                    <span th:if="${r.discrepancyCount != null}" th:classappend="${r.discrepancyCount > 0} ? 'badge-warn' : 'badge-muted'"
                           th:text="${r.discrepancyCount}">0</span>
                 </td>
             </tr>
             <tr th:if="${#lists.isEmpty(runs)}">
-                <td class="td text-slate-400" colspan="7">No reconciliation runs yet.</td>
+                <td class="td text-slate-400" colspan="8">No reconciliation runs yet.</td>
             </tr>
             </tbody>
         </table>

@@ -48,7 +48,7 @@ BANK_HOSTED (Model 2) — bank is VA source of truth:
   cancelVa(virtualAccount)                             // gateway -> bank
   onPaymentNotification(payload) -> ack               // bank -> gateway
 
-reconciliation: pullSettlement(escrow, period) | importStatement(file)
+reconciliation: SettlementSource.fetch(escrow, period) [optional] | importStatement(file)
 ```
 
 **Real bank adapters are not in this repository.** A bank's integration specification arrives under
@@ -188,7 +188,9 @@ and treating it as unconfigured refused every charge through such an escrow.
 
 End-of-day, per escrow account: ingest the bank's settlement, match credits to payments, recover paid-not-notified payments (mark paid + forward webhook), and flag notified-not-settled, amount mismatch, duplicate, and unmatched credit. Report per escrow and per institution.
 
-**Settlement input is a downloaded file, not an API.** Indonesian banks generally don't expose a settlement pull endpoint — ops download a CSV from the bank's cash-management portal (or a PDF statement). The primary path is the **CSV import** (`/reconciliations/import`) of the gateway's canonical layout. A per-bank file mapping and a per-escrow cut-off are **deferred** (2026-11-19): the one live bank's per-payment export is incomplete and is reconciled by an ops script instead; revisit with a bank that delivers a complete file for automated import (design note, P6/P7). A `pullSettlement` REST API is bank-dependent and rare — implement only if a specific bank offers it (or SFTP host-to-host file drop). Prefer CSV over parsing PDFs in-app.
+**Settlement input is a downloaded file, not an API.** Indonesian banks generally don't expose a settlement pull endpoint — ops download a CSV from the bank's cash-management portal (or a PDF statement). The primary path is the **CSV import** (`/reconciliations/import`) of the gateway's canonical layout. A per-bank file mapping and a per-escrow cut-off are **deferred** (2026-11-19): the one live bank's per-payment export is incomplete and is reconciled by an ops script instead; revisit with a bank that delivers a complete file for automated import (design note, P6/P7). Prefer CSV over parsing PDFs in-app.
+
+Where a bank's transaction list can be fetched, its private assembly publishes a `SettlementSource` (`adapter/spi`). `SettlementPullService` runs it nightly (`gateway.reconciliation.pull`) for every finished day in the catch-up window without a completed pull, and on request from the admin page. A pull is **always report-only**: nobody reviews the list first, so it must not create payments. A fetch that fails is a `FAILED` run with its reason and a dashboard alert, never an empty list.
 
 ## Principles
 
