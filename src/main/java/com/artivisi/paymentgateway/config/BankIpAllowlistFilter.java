@@ -39,7 +39,7 @@ public class BankIpAllowlistFilter extends OncePerRequestFilter {
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
             throws ServletException, IOException {
-        String provider = resolveProvider(request.getRequestURI());
+        String provider = resolveProvider(RequestPath.of(request));
         if (provider != null) {
             List<BankIpRule> rules = repository.findByProviderAndEnabledTrue(provider);
             if (!rules.isEmpty()) {
@@ -67,9 +67,9 @@ public class BankIpAllowlistFilter extends OncePerRequestFilter {
      * at all, because this method did not know its path and returned null — and null means
      * unrestricted, so the failure was an open endpoint rather than a broken one.
      */
-    private String resolveProvider(String uri) {
+    private String resolveProvider(String path) {
         return adapters.adapters().values().stream()
-                .filter(a -> uri.startsWith(a.inboundPath()))
+                .filter(a -> path.startsWith(a.inboundPath()))
                 .map(BankAdapter::provider)
                 .findFirst()
                 .orElse(null);

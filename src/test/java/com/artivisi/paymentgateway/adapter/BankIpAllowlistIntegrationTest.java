@@ -10,6 +10,8 @@ import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 
 import static io.restassured.RestAssured.given;
@@ -83,5 +85,18 @@ class BankIpAllowlistIntegrationTest extends AbstractIntegrationTest {
         given().contentType("application/json").body("{}")
                 .when().post("/api/bank/demo")
                 .then().statusCode(not(403));
+    }
+
+    /**
+     * Spring routes on the decoded path, so an encoded character reaches the same controller. A rule
+     * matched against the raw request line let such a request through.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"/api/bank/d%65mo", "/api/b%61nk/demo", "/%61pi/bank/demo", "/api/bank/demo;x=1"})
+    void ruleExcludingCaller_holdsForOtherSpellingsOfThePath(String path) {
+        bankIpRuleService.create("demo", "10.0.0.0/8", "not localhost");
+        given().urlEncodingEnabled(false).contentType("application/json").body("{}")
+                .when().post(path)
+                .then().statusCode(403);
     }
 }

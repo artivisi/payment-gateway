@@ -31,7 +31,7 @@ public class AdminAccessGuardFilter extends OncePerRequestFilter {
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
             throws ServletException, IOException {
-        if (request.getRequestURI().startsWith("/admin")) {
+        if (RequestPath.of(request).startsWith("/admin")) {
             Authentication auth = SecurityContextHolder.getContext().getAuthentication();
             if (auth != null && auth.isAuthenticated() && !(auth instanceof AnonymousAuthenticationToken)) {
                 Operator operator = repository.findByUsername(auth.getName()).orElse(null);

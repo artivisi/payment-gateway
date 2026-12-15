@@ -35,7 +35,7 @@ public class DeviceTokenAuthenticationFilter extends OncePerRequestFilter {
 
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
-        String uri = request.getRequestURI();
+        String uri = RequestPath.of(request);
         // The device-flow endpoints are how a caller GETS a token; requiring one would be circular.
         return !uri.startsWith("/api/") || uri.startsWith("/api/device/");
     }

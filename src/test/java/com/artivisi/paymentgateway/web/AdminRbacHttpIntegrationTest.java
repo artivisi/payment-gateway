@@ -11,6 +11,8 @@ import dev.samstevens.totp.time.SystemTimeProvider;
 import io.restassured.filter.session.SessionFilter;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
@@ -163,5 +165,22 @@ class AdminRbacHttpIntegrationTest extends AbstractIntegrationTest {
                 .when().post("/admin/consumers")
                 // success redirects to the list; a rejected create would bounce back to /new
                 .then().statusCode(302).header("Location", endsWith("/admin/consumers"));
+    }
+
+    /** A password alone must not open an admin page, however the path is spelled. */
+    @ParameterizedTest
+    @ValueSource(strings = {"/admin/charges", "/%61dmin/charges", "/adm%69n/charges"})
+    void sessionWithoutMfa_isSentToMfa(String path) {
+        SessionFilter session = new SessionFilter();
+        String csrf = csrfFrom(given().filter(session).get("/login").asString());
+        given().filter(session).redirects().follow(false)
+                .formParam("username", adminUser)
+                .formParam("password", PASS)
+                .formParam("_csrf", csrf)
+                .when().post("/login")
+                .then().statusCode(302);
+        given().filter(session).urlEncodingEnabled(false).redirects().follow(false)
+                .when().get(path)
+                .then().statusCode(302).header("Location", endsWith("/mfa"));
     }
 }
