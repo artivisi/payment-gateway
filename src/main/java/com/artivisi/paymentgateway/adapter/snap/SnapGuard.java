@@ -63,13 +63,13 @@ public class SnapGuard {
     @SnapSpec("snap.sec.timestamp-format")
     static void requireWithinWindow(EscrowAccount escrow, String timestamp) {
         if (timestamp == null) {
-            throw new SnapRefusal(400, "02", "Invalid Mandatory Field X-TIMESTAMP");
+            throw SnapRefusal.missingField("X-TIMESTAMP");
         }
         Instant sent;
         try {
             sent = OffsetDateTime.parse(timestamp).toInstant();
         } catch (DateTimeParseException e) {
-            throw new SnapRefusal(400, "01", "Invalid Field Format X-TIMESTAMP");
+            throw SnapRefusal.invalidFormat("X-TIMESTAMP");
         }
         Duration window = SnapSettings.timestampWindow(escrow);
         if (Duration.between(sent, Instant.now()).abs().compareTo(window) > 0) {
@@ -79,7 +79,7 @@ public class SnapGuard {
 
     private static void require(String value, String header) {
         if (value == null || value.isBlank()) {
-            throw new SnapRefusal(400, "02", "Invalid Mandatory Field " + header);
+            throw SnapRefusal.missingField(header);
         }
     }
 

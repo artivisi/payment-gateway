@@ -1,6 +1,7 @@
 package com.artivisi.paymentgateway.adapter.demosnap;
 
 import com.artivisi.paymentgateway.adapter.snap.SnapExchange;
+import com.artivisi.paymentgateway.adapter.snap.SnapFields;
 import com.artivisi.paymentgateway.adapter.snap.SnapGuard;
 import com.artivisi.paymentgateway.adapter.snap.SnapRefusal;
 import com.artivisi.paymentgateway.adapter.snap.SnapResponseCode;
@@ -130,6 +131,7 @@ public class DemoSnapBankController implements BankAdapter {
             EscrowAccount escrow = guard.authenticate(PROVIDER, headers, "POST", http.getRequestURI(), rawBody);
             SnapVa.InquiryRequest request = callbackRecorder.record(
                     PROVIDER, http.getRemoteAddr(), rawBody, SnapVa.InquiryRequest.class);
+            request.requireValid();
             SnapExchange.Reply reply = exchange.run(escrow, "inquiry", headers.externalId(), rawBody,
                     EXTERNAL_ID_REUSE, 200, () -> {
                         InquiryResult result = inquiryService.inquire(escrow, SnapVa.stripPadding(request.virtualAccountNo()));
@@ -159,22 +161,13 @@ public class DemoSnapBankController implements BankAdapter {
             EscrowAccount escrow = guard.authenticate(PROVIDER, headers, "POST", http.getRequestURI(), rawBody);
             SnapVa.PaymentRequest request = callbackRecorder.record(
                     PROVIDER, http.getRemoteAddr(), rawBody, SnapVa.PaymentRequest.class);
-            if (request.paymentRequestId() == null || request.paymentRequestId().isBlank()) {
-                return refused(SnapResponseCode.of(400, service, "02"), "Invalid Mandatory Field paymentRequestId");
-            }
-            if (request.paidAmount() == null || request.paidAmount().value() == null) {
-                return refused(SnapResponseCode.of(400, service, "02"), "Invalid Mandatory Field paidAmount");
-            }
-            if (request.trxDateTime() == null) {
-                return refused(SnapResponseCode.of(400, service, "02"), "Invalid Mandatory Field trxDateTime");
-            }
+            BigDecimal amount = request.requireValid();
+            SnapFields.mandatory("trxDateTime", request.trxDateTime());
             Instant paidAt;
-            BigDecimal amount;
             try {
                 paidAt = OffsetDateTime.parse(request.trxDateTime()).toInstant();
-                amount = new BigDecimal(request.paidAmount().value());
-            } catch (DateTimeParseException | NumberFormatException e) {
-                return refused(SnapResponseCode.of(400, service, "01"), "Invalid Field Format trxDateTime or paidAmount");
+            } catch (DateTimeParseException e) {
+                throw SnapRefusal.invalidFormat("trxDateTime");
             }
             SnapExchange.Reply reply = exchange.run(escrow, "payment", headers.externalId(), rawBody,
                     EXTERNAL_ID_REUSE, 200, () -> {

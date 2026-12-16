@@ -39,6 +39,12 @@ public final class SnapVa {
         return new Amount(value.setScale(2, RoundingMode.UNNECESSARY).toPlainString(), "IDR");
     }
 
+    private static void requireVaNumber(String partnerServiceId, String customerNo, String virtualAccountNo) {
+        SnapFields.paddedDigits("partnerServiceId", partnerServiceId, 8);
+        SnapFields.paddedDigits("customerNo", customerNo, 20);
+        SnapFields.paddedDigits("virtualAccountNo", virtualAccountNo, 28);
+    }
+
     public record Amount(String value, String currency) {
     }
 
@@ -54,6 +60,12 @@ public final class SnapVa {
     @JsonIgnoreProperties(ignoreUnknown = true)
     public record InquiryRequest(String partnerServiceId, String customerNo, String virtualAccountNo,
                                  String inquiryRequestId) {
+
+        /** The fields the standard marks mandatory, in its order. */
+        public void requireValid() {
+            requireVaNumber(partnerServiceId, customerNo, virtualAccountNo);
+            SnapFields.text("inquiryRequestId", inquiryRequestId, 128);
+        }
     }
 
     @JsonInclude(JsonInclude.Include.NON_NULL)
@@ -71,6 +83,16 @@ public final class SnapVa {
                                  String virtualAccountName, String trxId, String paymentRequestId,
                                  Amount paidAmount, String trxDateTime, String referenceNo,
                                  String journalNum, String flagAdvise) {
+
+        /**
+         * The fields the standard marks mandatory, in its order, and the amount they carry. References
+         * it marks optional are the adapter's to insist on.
+         */
+        public BigDecimal requireValid() {
+            requireVaNumber(partnerServiceId, customerNo, virtualAccountNo);
+            SnapFields.text("paymentRequestId", paymentRequestId, 128);
+            return SnapFields.amount("paidAmount", paidAmount);
+        }
     }
 
     @JsonInclude(JsonInclude.Include.NON_NULL)

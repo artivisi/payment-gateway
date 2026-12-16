@@ -262,6 +262,41 @@ class DemoSnapBankIntegrationTest extends AbstractIntegrationTest {
     }
 
     @Test
+    void aMissingMandatoryFieldIsNamed_notReportedAsAnUnknownBill() {
+        String token = token();
+        for (String field : List.of("partnerServiceId", "customerNo", "virtualAccountNo", "inquiryRequestId")) {
+            String body = inquiryBody().replace("\"" + field + "\"", "\"absent\"");
+            call(INQUIRY, token, body, "E-MI-" + field + n).then().statusCode(400)
+                    .body("responseCode", equalTo("4002402"))
+                    .body("responseMessage", equalTo("Invalid Mandatory Field " + field));
+        }
+        for (String field : List.of("partnerServiceId", "customerNo", "virtualAccountNo", "paymentRequestId",
+                "paidAmount", "trxDateTime")) {
+            String body = paymentBody("1000000.00", "PR-" + n).replace("\"" + field + "\"", "\"absent\"");
+            call(PAYMENT, token, body, "E-MP-" + field + n).then().statusCode(400)
+                    .body("responseCode", equalTo("4002502"))
+                    .body("responseMessage", equalTo("Invalid Mandatory Field " + field));
+        }
+    }
+
+    @Test
+    void aMalformedFieldIsNamed() {
+        String token = token();
+        call(INQUIRY, token, inquiryBody().replace("  " + vaNumber, "97A" + vaNumber), "E-FV-" + n)
+                .then().statusCode(400).body("responseCode", equalTo("4002401"))
+                .body("responseMessage", equalTo("Invalid Field Format virtualAccountNo"));
+        call(INQUIRY, token, inquiryBody().replace("   97099", "    97099"), "E-FL-" + n)
+                .then().statusCode(400).body("responseMessage", equalTo("Invalid Field Format partnerServiceId"));
+        for (String amount : List.of("1000000", "1000000.0", "-1000000.00", "1.000.000,00")) {
+            call(PAYMENT, token, paymentBody(amount, "PR-" + n), "E-FA-" + n).then().statusCode(400)
+                    .body("responseCode", equalTo("4002501"))
+                    .body("responseMessage", equalTo("Invalid Field Format paidAmount.value"));
+        }
+        call(PAYMENT, token, paymentBody("1000000.00", "PR-" + n).replace("IDR", "USD"), "E-FC-" + n)
+                .then().statusCode(400).body("responseMessage", equalTo("Invalid Field Format paidAmount.currency"));
+    }
+
+    @Test
     void anotherAdaptersEscrowCannotTakeAToken() {
         // A demo-bank escrow (not SNAP) whose client id and key would otherwise satisfy the signature.
         String code = "dsnap-other-" + n;
