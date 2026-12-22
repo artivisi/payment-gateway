@@ -82,11 +82,12 @@ public final class SnapVa {
     public record PaymentRequest(String partnerServiceId, String customerNo, String virtualAccountNo,
                                  String virtualAccountName, String trxId, String paymentRequestId,
                                  Amount paidAmount, String trxDateTime, String referenceNo,
-                                 String journalNum, String flagAdvise) {
+                                 String journalNum, String flagAdvise, String channelCode) {
 
         /**
          * The fields the standard marks mandatory, in its order, and the amount they carry. References
-         * it marks optional are the adapter's to insist on.
+         * it marks optional are the adapter's to insist on. {@code channelCode} is a Number in the
+         * standard, but banks send it quoted with leading zeros ("004"), so it is kept as text.
          */
         public BigDecimal requireValid() {
             requireVaNumber(partnerServiceId, customerNo, virtualAccountNo);
