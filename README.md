@@ -160,6 +160,26 @@ Open:
 
 Design and phase status: [`docs/design/bank-adapter-contract-v2.md`](docs/design/bank-adapter-contract-v2.md).
 
+## Statistics
+
+As of 2026-12-23. Line counts are physical lines, including blanks and comments.
+
+| Area | Count |
+|---|---|
+| Main Java | 185 files, 10,842 lines |
+| Test Java | 53 files, 6,299 lines |
+| Test methods | 212 in 33 classes (22 classes drive the admin UI through Playwright) |
+| Admin UI templates (Thymeleaf) | 32 files, 2,324 lines |
+| Flyway migrations | 15 files, 504 lines |
+| Database tables | 19 |
+| JPA entities | 18 |
+| HTTP handler methods | 83 (20 in 9 REST controllers, 63 in 15 admin UI controllers) |
+| Admin permissions | 14 |
+| `@SnapSpec` traceability annotations | 20 |
+| CI workflows | 5 (build/test, CodeQL, Dependency-Check, SonarCloud, ZAP) |
+| Maven dependencies | 21 |
+| Commits | 109 (2026-06-24 to 2026-12-22) |
+
 ## License
 
 Apache 2.0.
