@@ -6,6 +6,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -46,10 +47,40 @@ public class BankAdapterRegistry implements org.springframework.beans.factory.Sm
                             + ". One escrow's traffic cannot be served by both.");
                 },
                 TreeMap::new));
+        Map<String, String> providerByPath = new TreeMap<>();
+        for (BankAdapter adapter : byProvider.values()) {
+            String other = providerByPath.put(adapter.inboundPath(), adapter.provider());
+            if (other != null) {
+                throw new IllegalStateException("Adapters '" + other + "' and '" + adapter.provider()
+                        + "' both declare inbound path " + adapter.inboundPath()
+                        + ". A callback arriving there cannot be attributed to one bank, so neither"
+                        + " bank's IP allowlist could be applied to it.");
+            }
+        }
     }
 
     public Optional<BankAdapter> forProvider(String provider) {
         return Optional.ofNullable(byProvider.get(provider));
+    }
+
+    /**
+     * The adapter whose bank calls {@code path}, or empty when it is no bank's callback.
+     *
+     * <p>A path belongs to an adapter when it is that adapter's inbound path or lies beneath it —
+     * compared segment by segment, never as text. {@code /api/bank/demo} is the beginning of
+     * {@code /api/bank/demo-snap} as a string and unrelated to it as a path; reading one as the
+     * other checked a bank's callbacks against a different bank's allowlist. When one adapter's path
+     * lies beneath another's, the deeper one is the more specific claim and wins.
+     */
+    public Optional<BankAdapter> forPath(String path) {
+        return byProvider.values().stream()
+                .filter(adapter -> isAtOrBeneath(adapter.inboundPath(), path))
+                .max(Comparator.comparingInt(adapter -> adapter.inboundPath().length()));
+    }
+
+    private static boolean isAtOrBeneath(String inboundPath, String path) {
+        return path.equals(inboundPath)
+                || path.startsWith(inboundPath.endsWith("/") ? inboundPath : inboundPath + "/");
     }
 
     /** What this build can serve — for the admin UI and for reading a deployment's capability off a log. */

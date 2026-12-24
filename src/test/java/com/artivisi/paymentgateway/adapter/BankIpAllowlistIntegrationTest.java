@@ -88,6 +88,28 @@ class BankIpAllowlistIntegrationTest extends AbstractIntegrationTest {
     }
 
     /**
+     * The two banks this repository ships are served at {@code /api/bank/demo} and
+     * {@code /api/bank/demo-snap}: one path is the beginning of the other as text, and not as a
+     * path. Matching as text read the SNAP bank's callback against the plain bank's rules — which
+     * are none, and none means unrestricted.
+     */
+    @Test
+    void aRule_isNotSkippedBecauseAnotherBanksPathBeginsTheSame() {
+        bankIpRuleService.create("demo-snap", "10.0.0.0/8", "not localhost");
+        given().contentType("application/json").body("{}")
+                .when().post("/api/bank/demo-snap/v1.0/access-token/b2b")
+                .then().statusCode(403);
+    }
+
+    @Test
+    void aRule_isNotAppliedToAnotherBankWhosePathBeginsTheSame() {
+        bankIpRuleService.create("demo", "10.0.0.0/8", "not localhost");
+        given().contentType("application/json").body("{}")
+                .when().post("/api/bank/demo-snap/v1.0/access-token/b2b")
+                .then().statusCode(not(403));
+    }
+
+    /**
      * Spring routes on the decoded path, so an encoded character reaches the same controller. A rule
      * matched against the raw request line let such a request through.
      */

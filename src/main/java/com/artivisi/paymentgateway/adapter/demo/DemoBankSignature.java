@@ -18,8 +18,13 @@ final class DemoBankSignature {
     private DemoBankSignature() {
     }
 
+    /**
+     * Whether {@code request} was signed with {@code secret}. With no secret there is nothing a
+     * signature could have been made with, so nothing matches: hashing in a stand-in for the missing
+     * key — the text "null", or nothing at all — would accept a signature anyone can compute.
+     */
     static boolean matches(DemoBankMessages.Request request, String secret) {
-        if (request.signature() == null) {
+        if (request.signature() == null || secret == null || secret.isBlank()) {
             return false;
         }
         return MessageDigest.isEqual(

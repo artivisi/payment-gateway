@@ -118,6 +118,41 @@ class DemoBankAdapterIntegrationTest extends AbstractIntegrationTest {
                 .when().post("/api/bank/demo").then();
     }
 
+    /**
+     * The signature is a hash over the message and the escrow's secret. With no secret recorded the
+     * key is whatever the code substitutes for nothing — and anything it substitutes is something a
+     * stranger can compute.
+     */
+    @Test
+    void anEscrowWithNoSecret_acceptsNoPayment() {
+        int n = SEQ.incrementAndGet();
+        String escrowCode = "demo-nosecret-" + n;
+        String va = "9210000" + String.format("%03d", n);
+        Consumer consumer = consumerService.create(new ConsumerRequest(
+                "demoadp-nosecret-" + n, "Academic", "demoadp-nosecret-client-" + n, "secret-" + n,
+                "https://hook.example/nosecret-" + n, ConsumerStatus.ACTIVE));
+        escrowService.create(new EscrowAccountRequest(escrowCode, "demo", HostingModel.SELF_HOSTED,
+                TransportProtocol.REST_JSON, AuthScheme.PROPRIETARY, EscrowEnvironment.SANDBOX,
+                "demo-client", null, null, null, null, null, null, null,
+                "921900111", "Operator Settlement", "92199", "921", 10, null, null, null,
+                VaAllocationStrategy.PAYER_ENCODED, 1, PayerPadding.RIGHT, "", java.util.Map.of()));
+        chargeService.create(consumer, new CreateChargeRequest(
+                "demoadp-nosecret-ref-" + n, "Student", null, null, ChargeType.CLOSED, AMOUNT, null,
+                List.of(new ChargeAccountRequest(escrowCode)), "SPP", "2026070901" + String.format("%06d", n),
+                payerKeyOf("921", va), slotKeyOf("921", va)));
+
+        for (String guessedKey : List.of("null", "")) {
+            String forged = DemoBankSignature.compute(new DemoBankMessages.Request(
+                    null, va, AMOUNT.toPlainString(), null, WHEN, null), guessedKey);
+            post(body("payment", va, AMOUNT, forged))
+                    .statusCode(200)
+                    .body("responseCode", equalTo("63"));
+        }
+
+        assertThat(paymentRepository.findAllWithVa().stream()
+                .filter(p -> p.getVirtualAccount().getVaNumber().equals(va))).isEmpty();
+    }
+
     @Test
     void inquiryAnswersWhatIsStillOwed() {
         post(body("inquiry", vaNumber, null, sign(vaNumber, null)))

@@ -17,6 +17,8 @@ import com.artivisi.paymentgateway.service.EscrowResolver;
 import com.artivisi.paymentgateway.service.InquiryService;
 import com.artivisi.paymentgateway.service.PaymentApplicationService;
 import jakarta.servlet.http.HttpServletRequest;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -69,6 +71,8 @@ import java.util.Locale;
 @RequestMapping(DemoBankController.PATH)
 public class DemoBankController implements BankAdapter {
 
+    private static final Logger log = LoggerFactory.getLogger(DemoBankController.class);
+
     static final String PATH = "/api/bank/demo";
     private static final String PROVIDER = "demo";
     private static final ZoneId ZONE = ZoneId.of("Asia/Jakarta");
@@ -119,6 +123,12 @@ public class DemoBankController implements BankAdapter {
             escrow = escrowResolver.resolveForVaNumber(PROVIDER, request.accountNumber());
         } catch (NotFoundException e) {
             return DemoBankMessages.Response.error(DemoBankMessages.Code.UNKNOWN_ACCOUNT, e.getMessage());
+        }
+        if (escrow.getClientSecret() == null || escrow.getClientSecret().isBlank()) {
+            // Refused like any bad signature, and said out loud here: the bank cannot fix this,
+            // the operator has to record the secret the bank signs with.
+            log.error("Demo bank escrow {} has no client secret: every callback for it is refused"
+                    + " until one is recorded", escrow.getCode());
         }
         if (!DemoBankSignature.matches(request, escrow.getClientSecret())) {
             return DemoBankMessages.Response.error(

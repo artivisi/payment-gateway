@@ -68,11 +68,7 @@ public class BankIpAllowlistFilter extends OncePerRequestFilter {
      * unrestricted, so the failure was an open endpoint rather than a broken one.
      */
     private String resolveProvider(String path) {
-        return adapters.adapters().values().stream()
-                .filter(a -> path.startsWith(a.inboundPath()))
-                .map(BankAdapter::provider)
-                .findFirst()
-                .orElse(null);
+        return adapters.forPath(path).map(BankAdapter::provider).orElse(null);
     }
 
     private static boolean matches(String cidr, String ip) {
