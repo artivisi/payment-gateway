@@ -343,7 +343,7 @@ public class ReconciliationService {
                             ? credit.amount().add(fee)
                             : credit.amount();
                     AppliedPayment applied = recoveryTransaction.execute(status ->
-                            paymentApplicationService.apply(escrow, credit.vaNumber(),
+                            paymentApplicationService.applyRecovered(escrow, credit.vaNumber(),
                                     payerAmount, credit.bankReference(),
                                     credit.transactionTime()));
                     Payment recoveredPayment = applied.payment();

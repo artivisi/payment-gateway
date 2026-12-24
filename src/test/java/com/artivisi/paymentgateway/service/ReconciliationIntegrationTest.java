@@ -57,6 +57,7 @@ class ReconciliationIntegrationTest extends AbstractIntegrationTest {
     @Autowired ChargeRepository chargeRepository;
     @Autowired PaymentRepository paymentRepository;
     @Autowired WebhookDeliveryRepository webhookRepository;
+    @Autowired ExpiryReaper expiryReaper;
 
     private EscrowAccount escrow;
     private Consumer consumer;
@@ -319,6 +320,94 @@ class ReconciliationIntegrationTest extends AbstractIntegrationTest {
                 .body("recoveredCount", equalTo(1))
                 .body("discrepancyCount", equalTo(1))
                 .body("discrepancies[0].type", equalTo("PAID_NOT_NOTIFIED_RECOVERED"));
+    }
+
+    // ------------------------------- a payment made in time, found only after the deadline passed
+
+    /** A charge whose deadline passed {@code expiredAgo} ago and whose VA the sweep has retired. */
+    private Charge chargeExpired(String vaNumber, String amount, java.time.Duration expiredAgo) {
+        createCharge(vaNumber, amount);
+        Charge charge = chargeRepository
+                .findByConsumerIdAndConsumerReference(consumer.getId(), "recon-ref-" + vaNumber).orElseThrow();
+        charge.setExpiresAt(Instant.now().minus(expiredAgo));
+        chargeRepository.save(charge);
+        expiryReaper.expireOne(charge.getId());
+        return charge;
+    }
+
+    private ReconciliationRun recover(String va, String ref, String amount, Instant paidAt) {
+        return reconciliationService.reconcile(escrow, LocalDate.now(ReconciliationService.SETTLEMENT_ZONE),
+                List.of(new SettlementCredit(va, ref, new BigDecimal(amount), paidAt)));
+    }
+
+    /**
+     * Recovery always runs late: a payment the bank took before the deadline is found in the next
+     * day's file, by which time the deadline has passed and the sweep has retired the VA. Judged
+     * by the clock at recovery, every such payment was refused. The settlement file says when the
+     * payer paid, and that is the moment the deadline applies to.
+     */
+    @Test
+    void aPaymentMadeBeforeTheDeadline_isRecoveredAfterIt() {
+        Charge charge = chargeExpired("9300000050", "700000", java.time.Duration.ofHours(1));
+
+        ReconciliationRun run = recover("9300000050", "R50", "700000", Instant.now().minus(java.time.Duration.ofHours(2)));
+
+        assertThat(run.getRecoveredCount()).isEqualTo(1);
+        assertThat(discrepancyRepository.findByReconciliationRunIdOrderByCreatedAtAsc(run.getId()))
+                .noneMatch(d -> d.getType() == DiscrepancyType.RECOVERY_FAILED);
+        Charge reloaded = chargeRepository.findById(charge.getId()).orElseThrow();
+        assertThat(reloaded.getStatus()).isEqualTo(ChargeStatus.PAID);
+        assertThat(reloaded.getCumulativePaid()).isEqualByComparingTo("700000");
+    }
+
+    @Test
+    void aPaymentMadeAfterTheDeadline_isStillRefusedOnRecovery() {
+        Charge charge = chargeExpired("9300000051", "700000", java.time.Duration.ofHours(2));
+
+        ReconciliationRun run = recover("9300000051", "R51", "700000", Instant.now().minus(java.time.Duration.ofHours(1)));
+
+        assertThat(run.getRecoveredCount()).isZero();
+        assertThat(discrepancyRepository.findByReconciliationRunIdOrderByCreatedAtAsc(run.getId()))
+                .singleElement().satisfies(d -> {
+                    assertThat(d.getType()).isEqualTo(DiscrepancyType.RECOVERY_FAILED);
+                    assertThat(d.getDetail()).contains("expired");
+                });
+        assertThat(chargeRepository.findById(charge.getId()).orElseThrow().getStatus()).isEqualTo(ChargeStatus.ACTIVE);
+    }
+
+    /**
+     * Once the number has gone to a newer bill, a late-found payment for the old one is not
+     * applied to either: the old bill's VA cannot take it without the number, and the new bill
+     * is not what the payer paid. It is reported for a person to settle.
+     */
+    @Test
+    void aPaymentThatPredatesTheChargeNowHoldingTheNumber_isReported_notApplied() {
+        Charge old = chargeExpired("9300000052", "700000", java.time.Duration.ofHours(1));
+        String newer = chargeService.create(consumer, new CreateChargeRequest(
+                "recon-ref-newer-9300000052", "Student", null, null, ChargeType.CLOSED, new BigDecimal("700000"),
+                null, List.of(new ChargeAccountRequest(escrow.getCode())), null, null,
+                payerKeyOf("930", "9300000052"), slotKeyOf("930", "9300000052"))).response().id();
+
+        ReconciliationRun run = recover("9300000052", "R52", "700000", Instant.now().minus(java.time.Duration.ofHours(2)));
+
+        assertThat(run.getRecoveredCount()).isZero();
+        assertThat(discrepancyRepository.findByReconciliationRunIdOrderByCreatedAtAsc(run.getId()))
+                .singleElement().satisfies(d -> {
+                    assertThat(d.getType()).isEqualTo(DiscrepancyType.RECOVERY_FAILED);
+                    assertThat(d.getDetail()).contains("reissued");
+                });
+        assertThat(chargeRepository.findById(newer).orElseThrow().getStatus()).isEqualTo(ChargeStatus.ACTIVE);
+        assertThat(chargeRepository.findById(old.getId()).orElseThrow().getCumulativePaid()).isEqualByComparingTo("0");
+    }
+
+    /** A bank's live notification is still judged by when it arrives: its timestamp is the bank's claim. */
+    @Test
+    void aLiveNotificationAfterTheDeadline_isRefusedWhateverItsTimestamp() {
+        chargeExpired("9300000053", "700000", java.time.Duration.ofHours(1));
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> paymentService.apply(escrow, "9300000053",
+                        new BigDecimal("700000"), "R53", Instant.now().minus(java.time.Duration.ofHours(2))))
+                .isInstanceOf(com.artivisi.paymentgateway.exception.PaymentRejectedException.class);
     }
 
     @Test

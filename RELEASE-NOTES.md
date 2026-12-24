@@ -60,6 +60,10 @@ Fixes from a full code review. Flyway migrations V17–V21.
 - A settlement CSV must begin with the header line `vaNumber,bankReference,amount,transactionTime`
   and every row must have exactly four columns.
 - A reconciliation run that fails is kept with status `FAILED` and its reason.
+- Recovery from a settlement file judges a charge's deadline by the credit's `transactionTime`,
+  not by when the file is imported: a payment made in time is recovered although the deadline has
+  since passed. A credit older than the charge now holding its VA number is reported as
+  `RECOVERY_FAILED` and applied to neither charge; before, it was applied to the newer one.
 - New discrepancy type `SETTLED_AFTER_REVERSAL`: the bank settled a payment the gateway holds as
   reversed.
 - Device tokens authenticate only `/api/escrow-accounts`, `/api/consumers` and

@@ -92,6 +92,36 @@ public class PaymentApplicationService {
     @Transactional
     public AppliedPayment apply(EscrowAccount escrow, String vaNumber, BigDecimal amount,
                                 String bankReference, Instant transactionTime, String bankJournalNumber) {
+        return apply(escrow, vaNumber, amount, bankReference, transactionTime, bankJournalNumber, false);
+    }
+
+    /**
+     * Apply a payment found in a settlement file, judged as of when the payer paid.
+     *
+     * <p>Recovery always runs late. A payment the bank took before the charge's deadline turns up
+     * in the next day's file, by which time the deadline has passed and the sweep has retired the
+     * VA; judged by the clock at recovery, every such payment was refused. Here the deadline is
+     * compared with {@code transactionTime}, and a VA the sweep retired is no obstacle.
+     *
+     * <p>Only for recovery, where an operator chose to act on the bank's file. A live notification
+     * keeps being judged by when it arrives ({@link #apply}): its timestamp is whatever the bank
+     * sent, and trusting it there would let any late notification through.
+     *
+     * <p>Refused when the number has since gone to another charge that did not exist when the
+     * payer paid. The newer charge is not what was paid, and applying the payment to it — which
+     * is what happened before this method existed — settles a bill with someone else's money.
+     */
+    @Transactional
+    public AppliedPayment applyRecovered(EscrowAccount escrow, String vaNumber, BigDecimal amount,
+                                         String bankReference, Instant transactionTime) {
+        if (transactionTime == null) {
+            throw new IllegalArgumentException("a recovered payment needs the time the payer paid");
+        }
+        return apply(escrow, vaNumber, amount, bankReference, transactionTime, null, true);
+    }
+
+    private AppliedPayment apply(EscrowAccount escrow, String vaNumber, BigDecimal amount, String bankReference,
+                                 Instant transactionTime, String bankJournalNumber, boolean asOfTransactionTime) {
         // Numbers are reusable: several generations may exist, at most one ACTIVE. The bank may send
         // either form the payer was given.
         List<VirtualAccount> generations = vaNumberResolver.generations(escrow, vaNumber);
@@ -134,12 +164,22 @@ public class PaymentApplicationService {
         if (charge.getStatus() == ChargeStatus.CANCELLED) {
             throw new PaymentRejectedException(PaymentRejection.CHARGE_CANCELLED, "charge is cancelled");
         }
+        if (asOfTransactionTime && generations.size() > 1 && charge.getCreatedAt().isAfter(transactionTime)) {
+            throw new PaymentRejectedException(PaymentRejection.VA_RETIRED,
+                    "VA number was reissued after this payment: charge " + charge.getId()
+                            + " now holding it did not exist at " + transactionTime);
+        }
+        Instant judgedAt = asOfTransactionTime ? transactionTime : Instant.now();
         if (charge.getStatus() == ChargeStatus.EXPIRED
-                || (charge.getExpiresAt() != null && Instant.now().isAfter(charge.getExpiresAt()))) {
+                || (charge.getExpiresAt() != null && judgedAt.isAfter(charge.getExpiresAt()))) {
             throw new PaymentRejectedException(PaymentRejection.CHARGE_EXPIRED, "charge has expired");
         }
-        if (va.getStatus() == VirtualAccountStatus.CANCELLED
-                || va.getStatus() == VirtualAccountStatus.EXPIRED) {
+        // Past this point a recovered payment was made in time, so a VA the sweep retired since
+        // is only the sweep having done its job; the number is still this charge's, or the
+        // reissue check above would have refused.
+        boolean retiredBySweepAfterPayment = asOfTransactionTime && va.getStatus() == VirtualAccountStatus.EXPIRED;
+        if (!retiredBySweepAfterPayment && (va.getStatus() == VirtualAccountStatus.CANCELLED
+                || va.getStatus() == VirtualAccountStatus.EXPIRED)) {
             // A VA retired because a sibling settled the charge is a paid charge to the payer.
             PaymentRejection reason = charge.getStatus() == ChargeStatus.PAID
                     ? PaymentRejection.CHARGE_PAID : PaymentRejection.VA_RETIRED;
