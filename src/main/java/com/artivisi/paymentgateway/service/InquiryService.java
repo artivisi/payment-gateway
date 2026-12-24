@@ -56,9 +56,17 @@ public class InquiryService {
         if (isPastExpiry(charge)) {
             throw new InquiryRejectedException(InquiryRejection.CHARGE_EXPIRED, "charge expired: " + vaNumber);
         }
-        BigDecimal remaining = charge.getAmount().subtract(charge.getCumulativePaid());
+        // Decided here once, so that no adapter derives it: an OPEN charge is offered at its
+        // nominal amount for as long as it stands and has nothing "remaining"; a CLOSED one is
+        // offered at what is still owed.
+        BigDecimal remaining = switch (charge.getChargeType()) {
+            case CLOSED -> charge.getAmount().subtract(charge.getCumulativePaid());
+            case OPEN -> null;
+        };
+        BigDecimal payable = remaining == null ? charge.getAmount() : remaining;
         return new InquiryResult(vaNumber, charge.getBillNumber(), charge.getPayerName(),
-                charge.getDescription(), charge.getChargeType(), charge.getAmount(), remaining);
+                charge.getDescription(), charge.getChargeType(), charge.getAmount(), remaining,
+                charge.getCumulativePaid(), payable);
     }
 
     /**

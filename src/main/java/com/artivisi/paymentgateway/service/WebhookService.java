@@ -7,6 +7,7 @@ import com.artivisi.paymentgateway.entity.WebhookDelivery;
 import com.artivisi.paymentgateway.entity.WebhookEventType;
 import com.artivisi.paymentgateway.entity.WebhookStatus;
 import com.artivisi.paymentgateway.exception.NotFoundException;
+import com.artivisi.paymentgateway.entity.ChargeType;
 import com.artivisi.paymentgateway.entity.VirtualAccountStatus;
 import com.artivisi.paymentgateway.repository.VirtualAccountRepository;
 import com.artivisi.paymentgateway.repository.WebhookDeliveryRepository;
@@ -276,7 +277,10 @@ public class WebhookService {
         body.put("chargeStatus", charge.getStatus().name());
         body.put("totalAmount", charge.getAmount());
         body.put("cumulativePaid", charge.getCumulativePaid());
-        body.put("remainingAmount", charge.getAmount().subtract(charge.getCumulativePaid()));
+        // Null for an OPEN charge: it has no ceiling, so nothing remains of it, and the difference
+        // goes negative once payments pass the nominal amount.
+        body.put("remainingAmount", charge.getChargeType() == ChargeType.OPEN
+                ? null : charge.getAmount().subtract(charge.getCumulativePaid()));
         // How many VAs the charge can be paid through as of this event. Status alone does not say:
         // a charge whose payment was reversed is ACTIVE again, but has no VA if its number had
         // already gone to a newer charge, and the consumer has to issue it a new one.

@@ -155,7 +155,7 @@ public class DemoBankController implements BankAdapter {
             InquiryResult result = inquiryService.inquire(escrow, request.accountNumber());
             return new DemoBankMessages.Response(DemoBankMessages.Code.OK, "OK",
                     result.vaNumber(), result.billNumber(), result.payerName(), result.description(),
-                    result.totalAmount(), result.remainingAmount(), null);
+                    result.totalAmount(), result.payableAmount(), null);
         } catch (InquiryRejectedException e) {
             return DemoBankMessages.Response.error(inquiryCode(e.reason()), e.getMessage());
         }

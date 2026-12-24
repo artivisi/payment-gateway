@@ -98,6 +98,11 @@ public interface ChargeRepository extends JpaRepository<Charge, String> {
     long countExpiringBetween(@Param("statuses") List<ChargeStatus> statuses,
                               @Param("from") Instant from, @Param("to") Instant to);
 
-    @Query("select coalesce(sum(c.amount - c.cumulativePaid), 0) from Charge c where c.status in :statuses")
+    /**
+     * What is still owed on bills that can be settled. OPEN charges are left out: their amount is
+     * a figure to display, not a debt, and one paid past it would subtract from the total.
+     */
+    @Query("select coalesce(sum(c.amount - c.cumulativePaid), 0) from Charge c "
+            + "where c.status in :statuses and c.chargeType = com.artivisi.paymentgateway.entity.ChargeType.CLOSED")
     BigDecimal sumOutstanding(@Param("statuses") List<ChargeStatus> statuses);
 }

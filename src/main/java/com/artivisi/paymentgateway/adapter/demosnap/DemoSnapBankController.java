@@ -15,7 +15,6 @@ import com.artivisi.paymentgateway.adapter.spi.SettingSpec;
 import com.artivisi.paymentgateway.dto.InquiryRejection;
 import com.artivisi.paymentgateway.dto.InquiryResult;
 import com.artivisi.paymentgateway.dto.PaymentRejection;
-import com.artivisi.paymentgateway.entity.ChargeType;
 import com.artivisi.paymentgateway.entity.EscrowAccount;
 import com.artivisi.paymentgateway.entity.HostingModel;
 import com.artivisi.paymentgateway.entity.Payment;
@@ -146,8 +145,7 @@ public class DemoSnapBankController implements BankAdapter {
             SnapExchange.Reply reply = exchange.run(escrow, "inquiry", headers.externalId(), rawBody,
                     EXTERNAL_ID_REUSE, 200, () -> {
                         InquiryResult result = inquiryService.inquire(escrow, SnapVa.stripPadding(request.virtualAccountNo()));
-                        BigDecimal shown = result.chargeType() == ChargeType.CLOSED
-                                ? result.remainingAmount() : result.totalAmount();
+                        BigDecimal shown = result.payableAmount();
                         return new SnapVa.InquiryResponse(SnapResponseCode.of(200, service, "00"), "Successful",
                                 new SnapVa.InquiryData(request.partnerServiceId(), request.customerNo(),
                                         request.virtualAccountNo(), result.payerName(), request.inquiryRequestId(),

@@ -23,6 +23,10 @@ Fixes from a full code review. Flyway migrations V17–V21.
   `gateway.reconciliation.pull.fetch-timeout-seconds`. A source must set its own connect and read
   timeouts. A credit with a blank VA number or reference, or a null amount, fails the pull.
 - `EscrowResolver.resolveForVaNumber` also resolves the interbank form of a number.
+- `InquiryResult` gains `cumulativePaid` and `payableAmount`. Answer the bank with
+  `payableAmount`: what is still owed for a CLOSED charge, the nominal amount for an OPEN one.
+  `remainingAmount` is null for an OPEN charge; an adapter that passed it to the bank, or
+  subtracted it from `totalAmount`, must change.
 
 ### Configuration
 
@@ -39,6 +43,8 @@ Fixes from a full code review. Flyway migrations V17–V21.
 - A charge's events are delivered in `sequence` order: a later event is not sent while an earlier
   one is pending. An earlier event that has failed for good does not hold later ones, and a
   replay of it arrives after them — compare `sequence` with the last one applied.
+- `remainingAmount` in the webhook payload is null for an OPEN charge. It used to be
+  `totalAmount - cumulativePaid`, negative once payments passed the nominal amount.
 - Only a 2xx response counts as delivery. A 3xx was previously recorded as delivered; it is now a
   failed attempt, retried and finally `FAILED`. The endpoint must answer 2xx without redirecting.
 - A delivery is addressed to the consumer's current webhook URL at each attempt, replays included.
@@ -66,6 +72,7 @@ Fixes from a full code review. Flyway migrations V17–V21.
   `RECOVERY_FAILED` and applied to neither charge; before, it was applied to the newer one.
 - New discrepancy type `SETTLED_AFTER_REVERSAL`: the bank settled a payment the gateway holds as
   reversed.
+- The dashboard's outstanding total counts CLOSED charges only.
 - Device tokens authenticate only `/api/escrow-accounts`, `/api/consumers` and
   `/api/analysis-reports`.
 - Two enabled escrows of one provider sharing a client id: SNAP token requests for it are refused
