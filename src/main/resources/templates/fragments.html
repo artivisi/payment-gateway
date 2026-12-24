@@ -11,6 +11,7 @@
          (and /img/logo.svg) to re-theme without rebuilding. -->
     <link rel="stylesheet" th:href="@{/css/branding.css}"/>
     <script defer th:src="@{/js/htmx.min.js}"></script>
+    <script defer th:src="@{/js/admin.js}"></script>
 </head>
 <body>
 <header th:fragment="navbar(active)"
@@ -113,22 +114,6 @@
             </form>
         </div>
     </div>
-    <script>
-        // One dropdown open at a time; any outside click closes it.
-        document.addEventListener('click', function (e) {
-            document.querySelectorAll('details.nav-group[open]').forEach(function (d) {
-                if (!d.contains(e.target)) d.removeAttribute('open');
-            });
-        });
-        document.querySelectorAll('details.nav-group').forEach(function (d) {
-            d.addEventListener('toggle', function () {
-                if (!d.open) return;
-                document.querySelectorAll('details.nav-group[open]').forEach(function (o) {
-                    if (o !== d) o.removeAttribute('open');
-                });
-            });
-        });
-    </script>
 </header>
 
 <footer th:fragment="footer" class="mx-auto max-w-7xl px-4 pb-8 pt-4">

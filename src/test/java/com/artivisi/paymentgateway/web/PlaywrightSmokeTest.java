@@ -161,6 +161,11 @@ class PlaywrightSmokeTest extends AbstractIntegrationTest {
         try (Playwright playwright = Playwright.create()) {
             Browser browser = playwright.chromium().launch();
             Page page = browser.newPage();
+            // The browser reports a script or style the Content-Security-Policy refused as a console
+            // error, and nothing else on these pages should produce one.
+            java.util.List<String> consoleErrors = new java.util.ArrayList<>();
+            page.onConsoleMessage(m -> { if ("error".equals(m.type())) consoleErrors.add(m.text()); });
+            page.onPageError(consoleErrors::add);
             login(page);
             assertThat(EscrowListPage.open(page, base()).root().count()).as("escrow-list").isEqualTo(1);
             assertThat(ChargeListPage.open(page, base()).root().count()).as("charge-list").isEqualTo(1);
@@ -171,6 +176,8 @@ class PlaywrightSmokeTest extends AbstractIntegrationTest {
             assertThat(RoleListPage.open(page, base()).root().count()).as("role-list").isEqualTo(1);
             assertThat(BankIpListPage.open(page, base()).root().count()).as("bank-ip-rule-list").isEqualTo(1);
             assertThat(AuditListPage.open(page, base()).root().count()).as("audit-list").isEqualTo(1);
+            assertThat(page.evaluate("typeof htmx")).as("htmx loaded under the policy").isEqualTo("object");
+            assertThat(consoleErrors).as("console errors, including refused scripts and styles").isEmpty();
             browser.close();
         }
     }

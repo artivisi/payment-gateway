@@ -18,7 +18,7 @@
 <main class="mx-auto max-w-4xl px-4 py-8" data-testid="settlement-claim">
     <div class="no-print mb-6 flex items-center justify-between">
         <a th:href="@{'/admin/reconciliations/' + ${run.id}}" class="btn-ghost">Back to run</a>
-        <button type="button" class="btn-primary" onclick="window.print()" data-testid="print-claim">
+        <button type="button" class="btn-primary" data-print data-testid="print-claim">
             Print / save as PDF
         </button>
     </div>

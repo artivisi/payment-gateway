@@ -16,7 +16,7 @@
         </div>
         <form method="get" th:if="${history.size() > 1}">
             <label for="run" class="label">Run</label>
-            <select id="run" name="run" class="input" onchange="location.href='/admin/analysis/' + this.value">
+            <select id="run" name="run" class="input" data-navigate="/admin/analysis/">
                 <option th:each="h : ${history}" th:value="${h.id}" th:selected="${h.id == selectedId}"
                         th:text="${#temporals.format(h.generatedAt, 'dd MMM yyyy')} + (${h.periodLabel} ? ' — ' + ${h.periodLabel} : '')"></option>
             </select>

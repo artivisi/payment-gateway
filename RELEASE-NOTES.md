@@ -77,6 +77,14 @@ Fixes from a full code review. Flyway migrations V17–V21.
   `/api/analysis-reports`.
 - Two enabled escrows of one provider sharing a client id: SNAP token requests for it are refused
   (401) and the escrow codes are logged. Disable one.
+- The admin UI sends a `Content-Security-Policy` (scripts and other resources from its own origin
+  only, no inline script), `Permissions-Policy`, and the three cross-origin isolation headers. A
+  branding overlay that loads a font, image or script from another host, or adds inline script,
+  is refused by the browser: serve those files from the branding static location. Inline styles
+  still work. A reverse proxy that sets its own `Content-Security-Policy` should stop.
+- A page's behaviour is attached in `static/js/admin.js` by `data-` attribute (`data-copy`,
+  `data-print`, `data-navigate`); a template with an inline `<script>` or `on…=` handler fails the
+  build's tests.
 
 ### Database
 
