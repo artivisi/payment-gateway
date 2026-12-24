@@ -27,4 +27,11 @@ jobs:
       - name: Build, test, analyze
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
-        run: mvn -B clean verify sonar:sonar -Dsonar.token=$SONAR_TOKEN
+        # The plugin is named in full: the pom does not declare it, and the bare `sonar:` prefix
+        # does not resolve without that. The token is read from the environment by the scanner.
+        run: |
+          if [ -z "$SONAR_TOKEN" ]; then
+            echo "::error::Repository secret SONAR_TOKEN is not set; nothing to analyze with."
+            exit 1
+          fi
+          mvn -B clean verify org.sonarsource.scanner.maven:sonar-maven-plugin:5.9.0.7382:sonar
