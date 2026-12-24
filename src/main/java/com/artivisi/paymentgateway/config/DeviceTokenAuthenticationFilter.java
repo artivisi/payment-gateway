@@ -27,6 +27,16 @@ public class DeviceTokenAuthenticationFilter extends OncePerRequestFilter {
 
     private static final String PREFIX = "Bearer ";
 
+    /**
+     * The routes an operator's token opens: the ones {@link SecurityConfig} puts behind a
+     * permission. Everything else under {@code /api/} authenticates itself some other way, and a
+     * bank callback carrying a SNAP bearer token must not be compared against every device token
+     * (one bcrypt comparison each) on its way to recording a payment. A route added behind a
+     * permission there and not here answers 401 to every token, which a test of it shows at once.
+     */
+    private static final List<String> MANAGEMENT_API = List.of(
+            "/api/escrow-accounts", "/api/consumers", "/api/analysis-reports");
+
     private final DeviceAuthService deviceAuthService;
 
     public DeviceTokenAuthenticationFilter(DeviceAuthService deviceAuthService) {
@@ -36,8 +46,7 @@ public class DeviceTokenAuthenticationFilter extends OncePerRequestFilter {
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
         String uri = RequestPath.of(request);
-        // The device-flow endpoints are how a caller GETS a token; requiring one would be circular.
-        return !uri.startsWith("/api/") || uri.startsWith("/api/device/");
+        return MANAGEMENT_API.stream().noneMatch(root -> uri.equals(root) || uri.startsWith(root + "/"));
     }
 
     @Override

@@ -296,6 +296,22 @@ class DemoSnapBankIntegrationTest extends AbstractIntegrationTest {
                 .then().statusCode(400).body("responseMessage", equalTo("Invalid Field Format paidAmount.currency"));
     }
 
+    /**
+     * Nothing makes a client id unique across escrows: a bank issues its own, and a replaced
+     * escrow keeps its id while disabled. A second row with the same id must not cost the SNAP
+     * escrow its tokens — the lookup used to fail on finding two, and the bank got a 500.
+     */
+    @Test
+    void anotherEscrowWithTheSameClientId_doesNotStopTheTokenBeingIssued() {
+        escrowService.create(new EscrowAccountRequest("dsnap-samecid-" + n, "demo", HostingModel.SELF_HOSTED,
+                TransportProtocol.REST_JSON, AuthScheme.PROPRIETARY, EscrowEnvironment.SANDBOX,
+                clientId, "s", null, null, null, null, null, null,
+                "970900111", "Operator Settlement", "97099", "973", 10, null, null, null,
+                VaAllocationStrategy.PAYER_ENCODED, 1, PayerPadding.LEFT, "", Map.of()));
+
+        assertThat(token()).isNotBlank();
+    }
+
     @Test
     void anotherAdaptersEscrowCannotTakeAToken() {
         // A demo-bank escrow (not SNAP) whose client id and key would otherwise satisfy the signature.

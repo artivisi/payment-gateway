@@ -4,12 +4,15 @@ import com.artivisi.paymentgateway.entity.EscrowAccount;
 import com.artivisi.paymentgateway.entity.SnapAccessToken;
 import com.artivisi.paymentgateway.repository.EscrowAccountRepository;
 import com.artivisi.paymentgateway.repository.SnapAccessTokenRepository;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.security.SecureRandom;
 import java.time.Instant;
 import java.util.Base64;
+import java.util.List;
 import java.util.Optional;
 
 /**
@@ -19,6 +22,8 @@ import java.util.Optional;
 @Service
 @SnapSpec({"snap.sec.access-token.endpoint", "snap.sec.access-token.signature"})
 public class SnapTokenService {
+
+    private static final Logger log = LoggerFactory.getLogger(SnapTokenService.class);
 
     public static final long TTL_SECONDS = 900;
 
@@ -42,10 +47,7 @@ public class SnapTokenService {
      */
     @Transactional
     public SnapAccessToken issue(String provider, String clientId, String timestamp, String signature) {
-        EscrowAccount escrow = clientId == null ? null : escrows.findByClientId(clientId)
-                .filter(EscrowAccount::isEnabled)
-                .filter(e -> e.getProvider().equals(provider))
-                .orElse(null);
+        EscrowAccount escrow = clientId == null ? null : soleEnabledEscrow(provider, clientId);
         if (escrow == null || !SnapSignatures.verifyToken(escrow.getPublicKey(), clientId, timestamp, signature)) {
             throw new SnapRefusal(401, "00", "Unauthorized. Signature");
         }
@@ -57,6 +59,23 @@ public class SnapTokenService {
         token.setAccessToken(Base64.getUrlEncoder().withoutPadding().encodeToString(bytes));
         token.setExpiresAt(Instant.now().plusSeconds(TTL_SECONDS));
         return tokens.save(token);
+    }
+
+    /**
+     * The one enabled escrow of this provider with this client id, or null.
+     *
+     * <p>Two is refused like none, and logged: which escrow a token belongs to decides whose
+     * payments it may post, and that is not something to pick. The log names the escrows so an
+     * operator can disable one; the bank sees the same 401 as for an unknown client.
+     */
+    private EscrowAccount soleEnabledEscrow(String provider, String clientId) {
+        List<EscrowAccount> matches = escrows.findByProviderAndClientIdAndEnabledTrue(provider, clientId);
+        if (matches.size() > 1) {
+            log.error("SNAP token refused: {} enabled {} escrows share one client id: {}", matches.size(), provider,
+                    matches.stream().map(EscrowAccount::getCode).toList());
+            return null;
+        }
+        return matches.isEmpty() ? null : matches.getFirst();
     }
 
     @Transactional(readOnly = true)

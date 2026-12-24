@@ -11,7 +11,11 @@ public interface EscrowAccountRepository extends JpaRepository<EscrowAccount, St
 
     Optional<EscrowAccount> findByCode(String code);
 
-    Optional<EscrowAccount> findByClientId(String clientId);
+    /**
+     * A list because nothing makes a client id unique: banks issue their own, and a replaced escrow
+     * keeps its id while disabled.
+     */
+    List<EscrowAccount> findByProviderAndClientIdAndEnabledTrue(String provider, String clientId);
 
     boolean existsByCode(String code);
 
