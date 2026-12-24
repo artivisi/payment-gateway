@@ -246,4 +246,29 @@ class WebhookDeliveryIntegrationTest extends AbstractIntegrationTest {
         assertThat(after.getAttempts()).isZero();
         assertThat(after.getLastError()).isNull();
     }
+
+    /**
+     * Each event says where it falls in its charge's history and when it happened, so a consumer
+     * can tell a gap or a replay from the payload and need not trust arrival order.
+     */
+    @Test
+    void eachEventCarriesItsPlaceInTheChargesHistory() throws Exception {
+        Fixture f = seed(startReceiver(200));
+        Instant before = Instant.now().minusSeconds(1);
+        String chargeId = createAndPay(f, ChargeType.CLOSED, "1000000", "SEQUENCE-REF-1");
+
+        dispatchOwn(chargeId);
+
+        tools.jackson.databind.ObjectMapper json = new tools.jackson.databind.ObjectMapper();
+        java.util.Map<String, tools.jackson.databind.JsonNode> byEvent = new java.util.HashMap<>();
+        for (Captured c : received) {
+            byEvent.put(c.event(), json.readTree(c.body()));
+        }
+        assertThat(byEvent.get("PAYMENT_RECEIVED").get("sequence").asLong()).isEqualTo(1);
+        assertThat(byEvent.get("CHARGE_PAID").get("sequence").asLong()).isEqualTo(2);
+        assertThat(Instant.parse(byEvent.get("PAYMENT_RECEIVED").get("occurredAt").asString()))
+                .isBetween(before, Instant.now());
+        // A paid CLOSED charge has no VA left to pay through.
+        assertThat(byEvent.get("CHARGE_PAID").get("activeVaCount").asInt()).isZero();
+    }
 }

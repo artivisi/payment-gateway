@@ -273,6 +273,24 @@ class DemoBankAdapterIntegrationTest extends AbstractIntegrationTest {
                 .isEqualTo(before + 1);
     }
 
+    /**
+     * Which field is the signature, and which carry the number and the reference, is the adapter's
+     * to say. The recorder once knew one bank's names for them: every other bank's signature was
+     * stored as sent, and its messages could not be found by number or reference.
+     */
+    @Test
+    void theRecordHoldsNoSignature_andCanBeFoundByNumberAndReference() {
+        String signature = sign(vaNumber, null);
+        post(body("inquiry", vaNumber, null, signature)).statusCode(200);
+
+        var recorded = recordedForThisVa();
+        assertThat(recorded.getPayload()).doesNotContain(signature);
+        assertThat(recorded.getAction()).isEqualTo("inquiry");
+        assertThat(recorded.getVaNumber()).isEqualTo(vaNumber);
+        assertThat(recorded.getBankReference()).isEqualTo("TRX-" + vaNumber);
+        assertThat(recorded.getUnknownFields()).isNull();
+    }
+
     @Test
     void theSourceAddressIsKeptWithTheMessage() {
         post(body("inquiry", vaNumber, null, sign(vaNumber, null))).statusCode(200);

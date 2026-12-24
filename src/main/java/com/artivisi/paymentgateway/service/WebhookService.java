@@ -7,6 +7,8 @@ import com.artivisi.paymentgateway.entity.WebhookDelivery;
 import com.artivisi.paymentgateway.entity.WebhookEventType;
 import com.artivisi.paymentgateway.entity.WebhookStatus;
 import com.artivisi.paymentgateway.exception.NotFoundException;
+import com.artivisi.paymentgateway.entity.VirtualAccountStatus;
+import com.artivisi.paymentgateway.repository.VirtualAccountRepository;
 import com.artivisi.paymentgateway.repository.WebhookDeliveryRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -43,9 +45,12 @@ public class WebhookService {
     private final WebhookProperties properties;
     private final ObjectMapper objectMapper;
     private final AuditService auditService;
+    private final VirtualAccountRepository virtualAccountRepository;
 
     public WebhookService(WebhookDeliveryRepository repository, WebhookSender sender,
-                          WebhookProperties properties, ObjectMapper objectMapper, AuditService auditService) {
+                          WebhookProperties properties, ObjectMapper objectMapper, AuditService auditService,
+                          VirtualAccountRepository virtualAccountRepository) {
+        this.virtualAccountRepository = virtualAccountRepository;
         this.repository = repository;
         this.sender = sender;
         this.properties = properties;
@@ -53,15 +58,25 @@ public class WebhookService {
         this.auditService = auditService;
     }
 
+    /**
+     * Queue one event for the charge's consumer, numbered after the charge's last.
+     *
+     * <p>The caller holds the charge's lock: every change to a charge takes it first, and the
+     * number is only safe to read-then-take under it. A caller without the lock is refused by
+     * {@code uq_webhook_charge_sequence}, not given a duplicate.
+     */
     @Transactional
     public void enqueue(Charge charge, Payment payment, WebhookEventType type) {
+        Long last = repository.findLastSequence(charge.getId());
+        long sequence = last == null ? 1 : last + 1;
         WebhookDelivery delivery = new WebhookDelivery();
+        delivery.setChargeSequence(sequence);
         delivery.setConsumer(charge.getConsumer());
         delivery.setCharge(charge);
         delivery.setPayment(payment);
         delivery.setEventType(type);
         delivery.setTargetUrl(charge.getConsumer().getWebhookUrl());
-        delivery.setPayload(buildPayload(charge, payment, type));
+        delivery.setPayload(buildPayload(charge, payment, type, sequence));
         delivery.setStatus(WebhookStatus.PENDING);
         delivery.setAttempts(0);
         delivery.setMaxAttempts(properties.maxAttempts());
@@ -247,16 +262,26 @@ public class WebhookService {
                 d.getEventType().name(), d.getConsumer().getClientSecret(), d.getAttempts(), d.getMaxAttempts());
     }
 
-    private String buildPayload(Charge charge, Payment payment, WebhookEventType type) {
+    private String buildPayload(Charge charge, Payment payment, WebhookEventType type, long sequence) {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("eventType", type.name());
         body.put("chargeId", charge.getId());
+        // Where this event falls among the charge's events, from 1 without gaps, and when it
+        // happened. Delivery follows the sequence, but a replayed failure arrives late, and a
+        // consumer that keeps the last sequence it applied can tell.
+        body.put("sequence", sequence);
+        body.put("occurredAt", Instant.now().toString());
         body.put("consumerReference", charge.getConsumerReference());
         body.put("chargeType", charge.getChargeType().name());
         body.put("chargeStatus", charge.getStatus().name());
         body.put("totalAmount", charge.getAmount());
         body.put("cumulativePaid", charge.getCumulativePaid());
         body.put("remainingAmount", charge.getAmount().subtract(charge.getCumulativePaid()));
+        // How many VAs the charge can be paid through as of this event. Status alone does not say:
+        // a charge whose payment was reversed is ACTIVE again, but has no VA if its number had
+        // already gone to a newer charge, and the consumer has to issue it a new one.
+        body.put("activeVaCount", virtualAccountRepository.countByChargeIdAndStatus(
+                charge.getId(), VirtualAccountStatus.ACTIVE));
         if (payment != null) {
             body.put("escrowCode", payment.getVirtualAccount().getEscrowAccount().getCode());
             body.put("vaNumber", payment.getVirtualAccount().getVaNumber());

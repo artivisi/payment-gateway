@@ -1,6 +1,7 @@
 package com.artivisi.paymentgateway.adapter.demo;
 
 import com.artivisi.paymentgateway.adapter.spi.BankAdapter;
+import com.artivisi.paymentgateway.adapter.spi.CallbackShape;
 import com.artivisi.paymentgateway.adapter.spi.SettingSpec;
 import com.artivisi.paymentgateway.dto.AppliedPayment;
 import com.artivisi.paymentgateway.dto.InquiryRejection;
@@ -31,6 +32,7 @@ import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.util.List;
+import java.util.Set;
 import java.util.Locale;
 
 /**
@@ -81,6 +83,10 @@ public class DemoBankController implements BankAdapter {
     private final EscrowResolver escrowResolver;
     private final InquiryService inquiryService;
     private final PaymentApplicationService paymentApplicationService;
+    /** This bank signs in the body; its account number and transaction id index the record. */
+    private static final CallbackShape CALLBACK_SHAPE =
+            new CallbackShape(Set.of("signature"), "action", "accountNumber", "transactionId");
+
     private final BankCallbackRecorder callbackRecorder;
 
     public DemoBankController(EscrowResolver escrowResolver, InquiryService inquiryService,
@@ -116,7 +122,7 @@ public class DemoBankController implements BankAdapter {
     @PostMapping
     public DemoBankMessages.Response handle(@RequestBody String rawBody, HttpServletRequest http) {
         DemoBankMessages.Request request = callbackRecorder.record(
-                PROVIDER, http.getRemoteAddr(), rawBody, DemoBankMessages.Request.class);
+                PROVIDER, http.getRemoteAddr(), rawBody, DemoBankMessages.Request.class, CALLBACK_SHAPE);
 
         EscrowAccount escrow;
         try {

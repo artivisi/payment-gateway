@@ -10,6 +10,7 @@ import com.artivisi.paymentgateway.adapter.snap.SnapSpec;
 import com.artivisi.paymentgateway.adapter.snap.SnapTokenService;
 import com.artivisi.paymentgateway.adapter.snap.SnapVa;
 import com.artivisi.paymentgateway.adapter.spi.BankAdapter;
+import com.artivisi.paymentgateway.adapter.spi.CallbackShape;
 import com.artivisi.paymentgateway.adapter.spi.SettingSpec;
 import com.artivisi.paymentgateway.dto.InquiryRejection;
 import com.artivisi.paymentgateway.dto.InquiryResult;
@@ -41,6 +42,7 @@ import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.format.DateTimeParseException;
 import java.util.List;
+import java.util.Set;
 
 /**
  * A SNAP VA adapter for an invented bank: the reference for writing a real one on the engine's SNAP
@@ -73,6 +75,15 @@ public class DemoSnapBankController implements BankAdapter {
     private final SnapExchange exchange;
     private final InquiryService inquiryService;
     private final PaymentApplicationService paymentService;
+    /**
+     * SNAP signs in headers, which are never recorded, so the body holds nothing secret; and it
+     * has no action property, the path being the action.
+     */
+    private static final CallbackShape INQUIRY_SHAPE =
+            new CallbackShape(Set.of(), null, "virtualAccountNo", "inquiryRequestId");
+    private static final CallbackShape PAYMENT_SHAPE =
+            new CallbackShape(Set.of(), null, "virtualAccountNo", "paymentRequestId");
+
     private final BankCallbackRecorder callbackRecorder;
 
     public DemoSnapBankController(SnapTokenService tokens, SnapGuard guard, SnapExchange exchange,
@@ -130,7 +141,7 @@ public class DemoSnapBankController implements BankAdapter {
         try {
             EscrowAccount escrow = guard.authenticate(PROVIDER, headers, "POST", http.getRequestURI(), rawBody);
             SnapVa.InquiryRequest request = callbackRecorder.record(
-                    PROVIDER, http.getRemoteAddr(), rawBody, SnapVa.InquiryRequest.class);
+                    PROVIDER, http.getRemoteAddr(), rawBody, SnapVa.InquiryRequest.class, INQUIRY_SHAPE);
             request.requireValid();
             SnapExchange.Reply reply = exchange.run(escrow, "inquiry", headers.externalId(), rawBody,
                     EXTERNAL_ID_REUSE, 200, () -> {
@@ -160,7 +171,7 @@ public class DemoSnapBankController implements BankAdapter {
         try {
             EscrowAccount escrow = guard.authenticate(PROVIDER, headers, "POST", http.getRequestURI(), rawBody);
             SnapVa.PaymentRequest request = callbackRecorder.record(
-                    PROVIDER, http.getRemoteAddr(), rawBody, SnapVa.PaymentRequest.class);
+                    PROVIDER, http.getRemoteAddr(), rawBody, SnapVa.PaymentRequest.class, PAYMENT_SHAPE);
             BigDecimal amount = request.requireValid();
             SnapFields.mandatory("trxDateTime", request.trxDateTime());
             Instant paidAt;

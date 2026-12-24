@@ -160,6 +160,10 @@ Open:
 
 Design and phase status: [`docs/design/bank-adapter-contract-v2.md`](docs/design/bank-adapter-contract-v2.md).
 
+The adapter SPI, the webhook payload and the configuration change without a deprecation period.
+What each change requires of an adapter assembly, a consumer application or an operator is in
+[`RELEASE-NOTES.md`](RELEASE-NOTES.md); read it before updating a fork or a deployment.
+
 ## Statistics
 
 As of 2026-12-23. Line counts are physical lines, including blanks and comments.

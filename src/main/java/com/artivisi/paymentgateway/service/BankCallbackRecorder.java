@@ -1,5 +1,6 @@
 package com.artivisi.paymentgateway.service;
 
+import com.artivisi.paymentgateway.adapter.spi.CallbackShape;
 import com.artivisi.paymentgateway.entity.BankCallback;
 import com.artivisi.paymentgateway.exception.InvalidRequestException;
 import com.artivisi.paymentgateway.repository.BankCallbackRepository;
@@ -32,12 +33,6 @@ public class BankCallbackRecorder {
 
     private static final Logger log = LoggerFactory.getLogger(BankCallbackRecorder.class);
 
-    /**
-     * Never stored. The checksum is derived from the escrow's shared key, and a table of raw bank
-     * messages is the easiest place to break "never log secrets or signatures" by accident.
-     */
-    private static final String SIGNATURE_FIELD = "checksum";
-
     private static final String REDACTED = "<redacted>";
 
     private final BankCallbackRepository repository;
@@ -60,10 +55,18 @@ public class BankCallbackRecorder {
      * <p>{@code sourceIp} is the caller's address as the allowlist saw it ({@code getRemoteAddr()},
      * which honours the trusted proxy's forwarded headers). It is required: an adapter that cannot
      * say where a payment came from is a coding error, and is refused before anything is processed.
+     *
+     * <p>{@code shape} is the adapter's statement of what in the message is secret and where its
+     * number and reference are. A table of raw bank messages is the easiest place to break "never
+     * log secrets or signatures" by accident, and nothing here can tell a signature from any other
+     * string, so it is required too.
      */
-    public <T> T record(String provider, String sourceIp, String rawBody, Class<T> type) {
+    public <T> T record(String provider, String sourceIp, String rawBody, Class<T> type, CallbackShape shape) {
         if (sourceIp == null || sourceIp.isBlank()) {
             throw new IllegalArgumentException(provider + " callback recorded without a source IP");
+        }
+        if (shape == null) {
+            throw new IllegalArgumentException(provider + " callback recorded without a CallbackShape");
         }
         JsonNode tree;
         try {
@@ -72,7 +75,7 @@ public class BankCallbackRecorder {
             throw new InvalidRequestException("unparseable " + provider + " callback: " + e.getMessage());
         }
         try {
-            save(provider, sourceIp, tree, unknownFields(tree, type));
+            save(provider, sourceIp, tree, unknownFields(tree, type), shape);
         } catch (RuntimeException e) {
             log.error("Could not record the {} callback; processing it anyway", provider, e);
         }
@@ -80,24 +83,22 @@ public class BankCallbackRecorder {
     }
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
-    protected void save(String provider, String sourceIp, JsonNode tree, List<String> unknown) {
+    protected void save(String provider, String sourceIp, JsonNode tree, List<String> unknown, CallbackShape shape) {
         if (!unknown.isEmpty()) {
             // Loud, but not fatal. Refusing a real payment because the bank added a field would be a
             // far worse failure than not modelling it yet.
             log.warn("{} sent field(s) this gateway does not model: {} — recorded in bank_callback",
                     provider, String.join(", ", unknown));
         }
-        ObjectNode redacted = (ObjectNode) tree.deepCopy();
-        if (redacted.has(SIGNATURE_FIELD)) {
-            redacted.put(SIGNATURE_FIELD, REDACTED);
-        }
+        JsonNode redacted = tree.deepCopy();
+        redact(redacted, shape.secretFields());
         BankCallback row = new BankCallback();
         row.setProvider(provider);
         row.setReceivedAt(Instant.now());
         row.setSourceIp(sourceIp);
-        row.setAction(text(tree, "action"));
-        row.setVaNumber(text(tree, "nomorPembayaran"));
-        row.setBankReference(text(tree, "idTransaksi"));
+        row.setAction(text(tree, shape.actionField()));
+        row.setVaNumber(text(tree, shape.vaNumberField()));
+        row.setBankReference(text(tree, shape.bankReferenceField()));
         row.setPayload(redacted.toString());
         row.setUnknownFields(unknown.isEmpty() ? null : String.join(",", unknown));
         repository.save(row);
@@ -117,8 +118,29 @@ public class BankCallbackRecorder {
         return unknown;
     }
 
+    /** Replaces every property named in {@code secret}, wherever in the message it sits. */
+    private static void redact(JsonNode node, Set<String> secret) {
+        if (node instanceof ObjectNode object) {
+            for (String name : List.copyOf(object.propertyNames())) {
+                if (secret.contains(name)) {
+                    object.put(name, REDACTED);
+                } else {
+                    redact(object.get(name), secret);
+                }
+            }
+        } else if (node.isArray()) {
+            for (JsonNode element : node) {
+                redact(element, secret);
+            }
+        }
+    }
+
     private static String text(JsonNode tree, String field) {
+        if (field == null) {
+            return null;
+        }
         JsonNode n = tree.get(field);
-        return n == null || n.isNull() ? null : n.asString();
+        // Stripped: some banks pad a number with spaces, and the column is searched by the bare value.
+        return n == null || n.isNull() ? null : n.asString().strip();
     }
 }

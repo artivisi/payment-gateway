@@ -44,4 +44,6 @@ public interface VirtualAccountRepository extends JpaRepository<VirtualAccount, 
             + "where v.charge.id in :chargeIds and v.status = :status")
     List<VirtualAccount> findByChargeIdInAndStatusWithEscrow(@Param("chargeIds") List<String> chargeIds,
                                                               @Param("status") VirtualAccountStatus status);
+
+    long countByChargeIdAndStatus(String chargeId, VirtualAccountStatus status);
 }

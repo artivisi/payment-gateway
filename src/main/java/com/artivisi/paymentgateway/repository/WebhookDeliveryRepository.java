@@ -17,11 +17,19 @@ public interface WebhookDeliveryRepository extends JpaRepository<WebhookDelivery
      * Claimable rows for a non-suspended consumer: PENDING and due, or SENDING gone stale
      * (reclaimed after a crash mid-send). Consumer is fetched so the send can read its signing
      * secret outside the claim transaction. Ordered oldest-due first; fairness is applied in code.
+     *
+     * <p>A row is not claimable while an earlier event of the same charge is still to be delivered
+     * (PENDING or SENDING): a charge's events arrive in the order they happened. An earlier event
+     * that has FAILED for good does not hold the later ones — it has raised its alert, and
+     * replaying it puts it back in front of whatever is still waiting.
      */
     @Query("select d from WebhookDelivery d join fetch d.consumer c "
             + "where c.webhookSuspended = false and ("
             + "  (d.status = :pending and d.nextAttemptAt <= :now) or "
             + "  (d.status = :sending and d.updatedAt < :staleBefore)) "
+            + "and not exists (select 1 from WebhookDelivery earlier "
+            + "  where earlier.charge = d.charge and earlier.chargeSequence < d.chargeSequence "
+            + "  and earlier.status in (:pending, :sending)) "
             + "order by d.nextAttemptAt asc")
     List<WebhookDelivery> findClaimable(@Param("pending") WebhookStatus pending,
                                         @Param("sending") WebhookStatus sending,
@@ -38,6 +46,10 @@ public interface WebhookDeliveryRepository extends JpaRepository<WebhookDelivery
             + "where d.status = :sending and d.updatedAt >= :staleBefore group by d.consumer.id")
     List<Object[]> countInFlightByConsumer(@Param("sending") WebhookStatus sending,
                                            @Param("staleBefore") Instant staleBefore);
+
+    /** The highest place handed out for a charge so far; null when it has had no event. */
+    @Query("select max(d.chargeSequence) from WebhookDelivery d where d.charge.id = :chargeId")
+    Long findLastSequence(@Param("chargeId") String chargeId);
 
     @Query("select d from WebhookDelivery d join fetch d.consumer where d.id = :id")
     Optional<WebhookDelivery> findByIdWithConsumer(@Param("id") String id);

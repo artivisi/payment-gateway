@@ -1,0 +1,75 @@
+# Release notes
+
+Changes an operator, a consumer application or an adapter assembly has to act on. Newest first.
+There are no version numbers; entries are dated, and the production commit carries a calver tag.
+
+## 2026-12-24
+
+Fixes from a full code review. Flyway migrations V17–V21.
+
+### Adapter assemblies (compile-time and startup)
+
+- `BankCallbackRecorder.record` takes a fifth argument, `CallbackShape` (`adapter/spi`): the
+  properties that must never be stored (`secretFields`, redacted at any depth) and the top-level
+  properties holding the action, the VA number and the bank reference. The recorder previously
+  knew one bank's names for all of these; any other adapter had its signature stored as sent and
+  its indexed columns left null. An adapter that signs in a header passes an empty set. Rows an
+  adapter stored before this still hold what was stored: scrub them in that adapter's assembly
+  (V20 does it for the demo adapter).
+- `EscrowAccountRepository.findByClientId` is removed. A client id is not unique across escrows;
+  use `findByProviderAndClientIdAndEnabledTrue`.
+- `BankAdapterRegistry` refuses to start when two adapters declare the same `inboundPath`.
+- `SettlementSource.fetch` is abandoned and its thread interrupted after
+  `gateway.reconciliation.pull.fetch-timeout-seconds`. A source must set its own connect and read
+  timeouts. A credit with a blank VA number or reference, or a null amount, fails the pull.
+- `EscrowResolver.resolveForVaNumber` also resolves the interbank form of a number.
+
+### Configuration
+
+- New required property `gateway.reconciliation.pull.fetch-timeout-seconds` (120 in the bundled
+  `application.yml`). An assembly that replaces that file must add it; there is no default.
+- `spring.task.scheduling.pool.size` is 4. Scheduled jobs no longer share one thread.
+
+### Consumer applications
+
+- Webhook payloads gain three properties:
+  - `sequence` — the event's place among its charge's events, from 1 without gaps;
+  - `occurredAt` — ISO-8601 instant the event happened;
+  - `activeVaCount` — how many VAs the charge can be paid through as of the event.
+- A charge's events are delivered in `sequence` order: a later event is not sent while an earlier
+  one is pending. An earlier event that has failed for good does not hold later ones, and a
+  replay of it arrives after them — compare `sequence` with the last one applied.
+- Only a 2xx response counts as delivery. A 3xx was previously recorded as delivered; it is now a
+  failed attempt, retried and finally `FAILED`. The endpoint must answer 2xx without redirecting.
+- A delivery is addressed to the consumer's current webhook URL at each attempt, replays included.
+- `PAYMENT_REVERSED` on a charge whose VA number has since been issued to a newer charge: the
+  reversal is applied, the charge returns to `ACTIVE`, and `activeVaCount` is 0. The consumer
+  decides whether to open a new charge for the debt.
+- `POST /api/charges/{id}/cancel`, `/reprice` and `/extend` can answer 409 with
+  `code: CONCURRENT_CHANGE` when the charge changed during the request. Retry the request.
+- `POST /api/charges/{id}/extend` answers 400 when another charge now holds the VA number.
+
+### Operators
+
+- A TOTP code is accepted once. MFA failures count toward lockout.
+- A session ends when its operator is disabled, locked, or has a different set of permissions
+  than at login.
+- Importing a settlement file and starting a pull need the new permission `RECONCILIATION_MANAGE`.
+  It is granted to the built-in `ADMIN` and `OPERATOR` roles; add it to custom roles that need
+  it. Device-token management needs `OPERATOR_MANAGE`.
+- A settlement CSV must begin with the header line `vaNumber,bankReference,amount,transactionTime`
+  and every row must have exactly four columns.
+- A reconciliation run that fails is kept with status `FAILED` and its reason.
+- New discrepancy type `SETTLED_AFTER_REVERSAL`: the bank settled a payment the gateway holds as
+  reversed.
+- Device tokens authenticate only `/api/escrow-accounts`, `/api/consumers` and
+  `/api/analysis-reports`.
+- Two enabled escrows of one provider sharing a client id: SNAP token requests for it are refused
+  (401) and the escrow codes are logged. Disable one.
+
+### Database
+
+- `charge.version` and `virtual_account.version` are `not null` with no default. A script that
+  inserts into either table with SQL must set `version = 0`.
+- `webhook_delivery.charge_sequence` is `not null` and unique per charge. A script that inserts
+  a delivery must number it after the charge's last.

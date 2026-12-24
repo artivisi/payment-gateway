@@ -205,9 +205,10 @@ escrow sharing a number space can make resolution ambiguous.
 Not moved: `partnerId` / `channelId` escrow columns stay (unused) until a cleanup release; SNAP
 escrows carry them as settings instead.
 
-Noticed, out of scope: `BankCallbackRecorder` fills its indexed columns from one bank's field names,
-so SNAP callbacks are recorded with an empty VA number and reference; and its `save` is annotated
-`REQUIRES_NEW` but called on `this`, so the annotation has no effect.
+`BankCallbackRecorder` filled its indexed columns, and chose what to redact, from one bank's field
+names. Since 2026-12-24 the adapter passes a `CallbackShape` naming them (see `RELEASE-NOTES.md`).
+Still open: its `save` is annotated `REQUIRES_NEW` but called on `this`, so the annotation has no
+effect.
 
 ## P5 — Response profile per SNAP bank
 

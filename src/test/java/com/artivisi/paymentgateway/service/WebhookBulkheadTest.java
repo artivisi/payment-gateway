@@ -109,11 +109,21 @@ class WebhookBulkheadTest extends AbstractIntegrationTest {
                 .map(t -> webhookRepository.findById(t.deliveryId()).orElseThrow()).toList();
     }
 
-    private void addDueDeliveries(Consumer consumer, Charge charge, int count) {
+    /**
+     * One due delivery on each of {@code count} new charges. Separate charges, because one
+     * charge's events go out one at a time and would not load a consumer's lane.
+     */
+    private void addDueDeliveries(Fixture f, int count) {
         for (int i = 0; i < count; i++) {
+            String chargeId = chargeService.create(f.consumer(), new CreateChargeRequest(
+                    "bh-extra-" + SEQ.incrementAndGet(), "Student", null, null, ChargeType.OPEN,
+                    new BigDecimal("50000"), null, List.of(new ChargeAccountRequest(f.escrow().getCode())),
+                    null, null, String.format("%06d", 100 + i), "8")).response().id();
+            Consumer consumer = f.consumer();
             WebhookDelivery d = new WebhookDelivery();
             d.setConsumer(consumer);
-            d.setCharge(charge);
+            d.setCharge(chargeRepository.findById(chargeId).orElseThrow());
+            d.setChargeSequence(1L);
             d.setEventType(WebhookEventType.PAYMENT_RECEIVED);
             d.setTargetUrl(consumer.getWebhookUrl());
             d.setPayload("{}");
@@ -134,8 +144,8 @@ class WebhookBulkheadTest extends AbstractIntegrationTest {
     @Test
     void claimBatch_doesNotClaimPastTheCapWhileEarlierClaimsAreStillInFlight() throws Exception {
         Fixture slow = seed(startReceiver(200));
-        String charge = createAndPay(slow, ChargeType.CLOSED, "1000000", "BANK-SLOW");
-        addDueDeliveries(slow.consumer(), chargeRepository.findById(charge).orElseThrow(), 10);
+        createAndPay(slow, ChargeType.CLOSED, "1000000", "BANK-SLOW");
+        addDueDeliveries(slow, 10);
 
         List<WebhookSendTask> firstPoll = webhookService.claimBatch();
         // Nothing is sent or recorded between the polls: the first four are still in flight.
@@ -145,12 +155,44 @@ class WebhookBulkheadTest extends AbstractIntegrationTest {
         assertThat(secondPoll).filteredOn(t -> t.consumerId().equals(slow.consumer().getId())).isEmpty();
     }
 
+    /**
+     * A charge's events reach the consumer in the order they happened. Claimed independently, a
+     * payment notice held back by one failed attempt arrived after the reversal of that payment,
+     * and a consumer applying both in arrival order booked money that had gone back.
+     */
+    @Test
+    void aChargesLaterEvent_waitsUntilTheEarlierOneIsDelivered() throws Exception {
+        Fixture f = seed(startReceiver(200));
+        String chargeId = createAndPay(f, ChargeType.CLOSED, "1000000", "BANK-ORDER");
+
+        List<WebhookSendTask> first = webhookService.claimBatch().stream()
+                .filter(t -> t.consumerId().equals(f.consumer().getId())).toList();
+        assertThat(first).extracting(WebhookSendTask::eventType).containsExactly("PAYMENT_RECEIVED");
+
+        // The consumer is down: the first event goes back to wait, and the second waits behind it.
+        webhookService.recordResult(first.getFirst().deliveryId(), new WebhookSendResult(false, 503, "HTTP 503"));
+        assertThat(webhookService.claimBatch()).noneMatch(t -> t.consumerId().equals(f.consumer().getId()));
+
+        WebhookDelivery held = webhookRepository.findById(first.getFirst().deliveryId()).orElseThrow();
+        held.setNextAttemptAt(Instant.now());
+        webhookRepository.save(held);
+        List<WebhookSendTask> retry = webhookService.claimBatch().stream()
+                .filter(t -> t.consumerId().equals(f.consumer().getId())).toList();
+        assertThat(retry).extracting(WebhookSendTask::eventType).containsExactly("PAYMENT_RECEIVED");
+        webhookService.recordResult(retry.getFirst().deliveryId(), new WebhookSendResult(true, 200, null));
+
+        assertThat(webhookService.claimBatch().stream().filter(t -> t.consumerId().equals(f.consumer().getId())))
+                .extracting(WebhookSendTask::eventType).containsExactly("CHARGE_PAID");
+        assertThat(webhookRepository.findByChargeIdOrderByCreatedAtAsc(chargeId))
+                .extracting(WebhookDelivery::getChargeSequence).containsExactly(1L, 2L);
+    }
+
     @Test
     void claimBatch_capsPerConsumerSoOneBacklogCannotMonopolize() throws Exception {
         Fixture heavy = seed(startReceiver(200));
-        String heavyCharge = createAndPay(heavy, ChargeType.CLOSED, "1000000", "BANK-H");
+        createAndPay(heavy, ChargeType.CLOSED, "1000000", "BANK-H");
         // Push the heavy consumer well past the per-consumer cap (4) with extra due rows.
-        addDueDeliveries(heavy.consumer(), chargeRepository.findById(heavyCharge).orElseThrow(), 8);
+        addDueDeliveries(heavy, 8);
 
         Fixture light = seed(startReceiver(200));
         createAndPay(light, ChargeType.OPEN, "50000", "BANK-L");
@@ -271,6 +313,8 @@ class WebhookBulkheadTest extends AbstractIntegrationTest {
         Fixture f = seed(startReceiver(200));
         String chargeId = createAndPay(f, ChargeType.CLOSED, "1000000", "BANK-D");
 
+        // Two rounds: a charge's events go out in order, the second once the first has arrived.
+        webhookDispatcher.dispatchDueAndAwait();
         webhookDispatcher.dispatchDueAndAwait();
 
         // Both events for this charge are delivered (claim -> send on a virtual thread -> record).

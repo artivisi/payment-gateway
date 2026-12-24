@@ -40,6 +40,9 @@ public class WebhookDelivery {
     @JoinColumn(name = "id_payment")
     private Payment payment;
 
+    /** This event's place among its charge's events, from 1. Delivery follows it. */
+    private Long chargeSequence;
+
     @Enumerated(EnumType.STRING)
     private WebhookEventType eventType;
 
