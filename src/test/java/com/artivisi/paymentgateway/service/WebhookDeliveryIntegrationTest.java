@@ -171,4 +171,79 @@ class WebhookDeliveryIntegrationTest extends AbstractIntegrationTest {
         assertThat(reloaded.getAttempts()).isEqualTo(reloaded.getMaxAttempts());
         assertThat(reloaded.getStatus()).isEqualTo(WebhookStatus.FAILED);
     }
+
+    /**
+     * Only a 2xx is the consumer saying it has the event. A redirect is an endpoint that moved or
+     * wants https: nothing was received, and marking it delivered meant it was never sent again.
+     */
+    @Test
+    void aRedirect_isAFailedAttempt_notADelivery() throws Exception {
+        Fixture f = seed(startReceiver(302));
+        String chargeId = createAndPay(f, ChargeType.OPEN, "50000", "REDIRECT-REF-1");
+
+        dispatchOwn(chargeId);
+
+        WebhookDelivery delivery = webhookRepository.findByChargeIdOrderByCreatedAtAsc(chargeId).getFirst();
+        assertThat(delivery.getStatus()).isEqualTo(WebhookStatus.PENDING);
+        assertThat(delivery.getAttempts()).isEqualTo(1);
+        assertThat(delivery.getLastResponseCode()).isEqualTo(302);
+    }
+
+    @Test
+    void aDeliveryRecordsTheStatusTheConsumerAnswered() throws Exception {
+        Fixture f = seed(startReceiver(204));
+        String chargeId = createAndPay(f, ChargeType.OPEN, "50000", "STATUS-REF-1");
+
+        dispatchOwn(chargeId);
+
+        WebhookDelivery delivery = webhookRepository.findByChargeIdOrderByCreatedAtAsc(chargeId).getFirst();
+        assertThat(delivery.getStatus()).isEqualTo(WebhookStatus.DELIVERED);
+        assertThat(delivery.getLastResponseCode()).isEqualTo(204);
+    }
+
+    /**
+     * An operator replays failed deliveries because they have just corrected the consumer's URL.
+     * Sending to the address stored when the event was queued sends them back where they failed.
+     */
+    @Test
+    void aReplayAfterTheUrlIsCorrected_goesToTheNewUrl() throws Exception {
+        Fixture f = seed("http://127.0.0.1:1/gone");
+        String chargeId = createAndPay(f, ChargeType.OPEN, "50000", "MOVED-REF-1");
+        WebhookDelivery delivery = webhookRepository.findByChargeIdOrderByCreatedAtAsc(chargeId).getFirst();
+        delivery.setAttempts(delivery.getMaxAttempts() - 1);
+        webhookRepository.save(delivery);
+        dispatchOwn(chargeId);
+        assertThat(webhookRepository.findById(delivery.getId()).orElseThrow().getStatus())
+                .isEqualTo(WebhookStatus.FAILED);
+
+        String corrected = startReceiver(200);
+        consumerService.update(f.consumer().getId(), f.consumer().getName(), corrected, ConsumerStatus.ACTIVE);
+        assertThat(webhookService.replayDelivery(delivery.getId())).isTrue();
+        dispatchOwn(chargeId);
+
+        assertThat(received).hasSize(1);
+        WebhookDelivery replayed = webhookRepository.findById(delivery.getId()).orElseThrow();
+        assertThat(replayed.getStatus()).isEqualTo(WebhookStatus.DELIVERED);
+        assertThat(replayed.getTargetUrl()).as("the row says where it actually went").isEqualTo(corrected);
+    }
+
+    /**
+     * A delivery sent twice — reclaimed as stale while its first send was still out — reports
+     * twice. The second report must not undo the first.
+     */
+    @Test
+    void aLateResultForADeliveryAlreadySettled_changesNothing() throws Exception {
+        Fixture f = seed(startReceiver(200));
+        String chargeId = createAndPay(f, ChargeType.OPEN, "50000", "LATE-REF-1");
+        dispatchOwn(chargeId);
+        WebhookDelivery delivered = webhookRepository.findByChargeIdOrderByCreatedAtAsc(chargeId).getFirst();
+        assertThat(delivered.getStatus()).isEqualTo(WebhookStatus.DELIVERED);
+
+        webhookService.recordResult(delivered.getId(), new WebhookSendResult(false, 500, "the other copy failed"));
+
+        WebhookDelivery after = webhookRepository.findById(delivered.getId()).orElseThrow();
+        assertThat(after.getStatus()).isEqualTo(WebhookStatus.DELIVERED);
+        assertThat(after.getAttempts()).isZero();
+        assertThat(after.getLastError()).isNull();
+    }
 }

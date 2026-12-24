@@ -3,6 +3,7 @@ package com.artivisi.paymentgateway.service;
 import com.artivisi.paymentgateway.config.WebhookProperties;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Component;
 import org.springframework.web.reactive.function.client.WebClient;
 import org.springframework.web.reactive.function.client.WebClientResponseException;
@@ -36,7 +37,7 @@ public class WebhookSender {
     public WebhookSendResult send(WebhookSendTask task) {
         String signature = sign(task.payload(), task.secret());
         try {
-            webClient.post().uri(task.targetUrl())
+            ResponseEntity<Void> response = webClient.post().uri(task.targetUrl())
                     .header(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE)
                     .header(EVENT_HEADER, task.eventType())
                     .header(ID_HEADER, task.deliveryId())
@@ -45,7 +46,17 @@ public class WebhookSender {
                     .retrieve()
                     .toBodilessEntity()
                     .block(Duration.ofSeconds(properties.requestTimeoutSeconds()));
-            return new WebhookSendResult(true, 200, null);
+            if (response == null) {
+                return new WebhookSendResult(false, null, "no response before the request timeout");
+            }
+            // Only 2xx is the consumer saying it has the event. retrieve() raises on 4xx and 5xx
+            // alone, and redirects are not followed, so a 301 to https or a 302 to a login page
+            // arrives here as an ordinary response: the event went nowhere.
+            int status = response.getStatusCode().value();
+            if (!response.getStatusCode().is2xxSuccessful()) {
+                return new WebhookSendResult(false, status, "HTTP " + status + " is not a 2xx");
+            }
+            return new WebhookSendResult(true, status, null);
         } catch (WebClientResponseException e) {
             return new WebhookSendResult(false, e.getStatusCode().value(), "HTTP " + e.getStatusCode().value());
         } catch (Exception e) {

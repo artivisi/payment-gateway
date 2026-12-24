@@ -85,7 +85,14 @@ public class WebhookService {
                 WebhookStatus.PENDING, WebhookStatus.SENDING, now, staleBefore,
                 PageRequest.of(0, batch * 5));
 
+        // The cap is on what a consumer has in flight, so each starts from what earlier polls left
+        // out there. Starting every poll from zero handed a slow consumer a full lane's worth per
+        // round; the surplus waited for the lane while marked SENDING, went stale waiting, and
+        // was claimed and sent a second time.
         Map<String, Integer> perConsumer = new HashMap<>();
+        for (Object[] row : repository.countInFlightByConsumer(WebhookStatus.SENDING, staleBefore)) {
+            perConsumer.put((String) row[0], ((Number) row[1]).intValue());
+        }
         List<WebhookSendTask> tasks = new ArrayList<>();
         for (WebhookDelivery d : candidates) {
             if (tasks.size() >= batch) {
@@ -95,18 +102,46 @@ public class WebhookService {
             if (perConsumer.merge(consumerId, 1, Integer::sum) > cap) {
                 continue;
             }
-            d.setStatus(WebhookStatus.SENDING);
-            repository.save(d);
+            claim(d, now);
             tasks.add(buildTask(d));
         }
         return tasks;
     }
 
-    /** Apply a send outcome to one delivery. On terminal failure, logs an alert + records an audit event. */
+    /**
+     * Mark a delivery as out, addressed to wherever its consumer is now.
+     *
+     * <p>The URL is read at each send, not kept from when the event was queued: deliveries fail
+     * because an endpoint moved, an operator corrects the URL and replays them, and a replay to the
+     * stored address goes back to where it failed. The row is updated so it says where it went.
+     *
+     * <p>The timestamp is set by hand because a stale SENDING row being reclaimed changes nothing
+     * else, and a row whose timestamp does not move stays stale and is claimed again every poll.
+     */
+    private void claim(WebhookDelivery delivery, Instant now) {
+        delivery.setStatus(WebhookStatus.SENDING);
+        delivery.setTargetUrl(delivery.getConsumer().getWebhookUrl());
+        delivery.setUpdatedAt(now);
+        repository.save(delivery);
+    }
+
+    /**
+     * Apply a send outcome to one delivery. On terminal failure, logs an alert + records an audit event.
+     *
+     * <p>Only for a delivery that is still out. One reclaimed as stale while its first send was
+     * still in progress is sent twice and reports twice; whichever report arrives second finds the
+     * row already settled and must leave it: a late failure put a delivered row back in the queue.
+     */
     @Transactional
     public void recordResult(String deliveryId, WebhookSendResult result) {
         WebhookDelivery delivery = repository.findByIdWithConsumer(deliveryId).orElse(null);
         if (delivery == null) {
+            return;
+        }
+        if (delivery.getStatus() != WebhookStatus.SENDING) {
+            log.warn("Webhook result ignored: deliveryId={} is {} and no longer SENDING (a duplicate send"
+                    + " reported after the first); delivered={} responseCode={}",
+                    deliveryId, delivery.getStatus(), result.delivered(), result.responseCode());
             return;
         }
         if (result.delivered()) {
@@ -139,6 +174,7 @@ public class WebhookService {
                 || (delivery.getStatus() != WebhookStatus.PENDING && delivery.getStatus() != WebhookStatus.SENDING)) {
             return;
         }
+        claim(delivery, Instant.now());
         WebhookSendResult result = sender.send(buildTask(delivery));
         recordResult(deliveryId, result);
     }

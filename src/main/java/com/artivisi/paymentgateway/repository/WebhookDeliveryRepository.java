@@ -29,6 +29,16 @@ public interface WebhookDeliveryRepository extends JpaRepository<WebhookDelivery
                                         @Param("staleBefore") Instant staleBefore,
                                         Pageable pageable);
 
+    /**
+     * How many deliveries each consumer has out right now: SENDING and claimed recently enough
+     * that the send is still presumed alive. One row per consumer that has any, as
+     * {@code [consumerId, count]}.
+     */
+    @Query("select d.consumer.id, count(d) from WebhookDelivery d "
+            + "where d.status = :sending and d.updatedAt >= :staleBefore group by d.consumer.id")
+    List<Object[]> countInFlightByConsumer(@Param("sending") WebhookStatus sending,
+                                           @Param("staleBefore") Instant staleBefore);
+
     @Query("select d from WebhookDelivery d join fetch d.consumer where d.id = :id")
     Optional<WebhookDelivery> findByIdWithConsumer(@Param("id") String id);
 

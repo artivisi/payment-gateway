@@ -125,6 +125,26 @@ class WebhookBulkheadTest extends AbstractIntegrationTest {
         }
     }
 
+    /**
+     * The cap is on what a consumer has in flight, not on what one poll may take. Counted per poll,
+     * a consumer answering slower than the poll interval was handed another full lane's worth every
+     * round; the surplus waited for the lane while marked SENDING, went stale there, and was
+     * claimed and sent again.
+     */
+    @Test
+    void claimBatch_doesNotClaimPastTheCapWhileEarlierClaimsAreStillInFlight() throws Exception {
+        Fixture slow = seed(startReceiver(200));
+        String charge = createAndPay(slow, ChargeType.CLOSED, "1000000", "BANK-SLOW");
+        addDueDeliveries(slow.consumer(), chargeRepository.findById(charge).orElseThrow(), 10);
+
+        List<WebhookSendTask> firstPoll = webhookService.claimBatch();
+        // Nothing is sent or recorded between the polls: the first four are still in flight.
+        List<WebhookSendTask> secondPoll = webhookService.claimBatch();
+
+        assertThat(firstPoll).filteredOn(t -> t.consumerId().equals(slow.consumer().getId())).hasSize(4);
+        assertThat(secondPoll).filteredOn(t -> t.consumerId().equals(slow.consumer().getId())).isEmpty();
+    }
+
     @Test
     void claimBatch_capsPerConsumerSoOneBacklogCannotMonopolize() throws Exception {
         Fixture heavy = seed(startReceiver(200));
@@ -167,6 +187,8 @@ class WebhookBulkheadTest extends AbstractIntegrationTest {
         String chargeId = createAndPay(f, ChargeType.OPEN, "50000", "BANK-F");
         WebhookDelivery d = webhookRepository.findByChargeIdOrderByCreatedAtAsc(chargeId).getFirst();
         d.setAttempts(d.getMaxAttempts() - 1);
+        // A result is only ever reported for a delivery that was claimed and sent.
+        d.setStatus(WebhookStatus.SENDING);
         webhookRepository.save(d);
 
         webhookService.recordResult(d.getId(), new WebhookSendResult(false, 500, "HTTP 500"));
@@ -183,6 +205,8 @@ class WebhookBulkheadTest extends AbstractIntegrationTest {
         String chargeId = createAndPay(f, ChargeType.OPEN, "50000", "BANK-R");
         WebhookDelivery d = webhookRepository.findByChargeIdOrderByCreatedAtAsc(chargeId).getFirst();
         d.setAttempts(d.getMaxAttempts() - 1);
+        // A result is only ever reported for a delivery that was claimed and sent.
+        d.setStatus(WebhookStatus.SENDING);
         webhookRepository.save(d);
         webhookService.recordResult(d.getId(), new WebhookSendResult(false, 500, "HTTP 500"));
         assertThat(webhookRepository.findById(d.getId()).orElseThrow().getStatus()).isEqualTo(WebhookStatus.FAILED);
@@ -203,6 +227,8 @@ class WebhookBulkheadTest extends AbstractIntegrationTest {
         String chargeId = createAndPay(f, ChargeType.OPEN, "50000", "BANK-FC");
         WebhookDelivery d = webhookRepository.findByChargeIdOrderByCreatedAtAsc(chargeId).getFirst();
         d.setAttempts(d.getMaxAttempts() - 1);
+        // A result is only ever reported for a delivery that was claimed and sent.
+        d.setStatus(WebhookStatus.SENDING);
         webhookRepository.save(d);
         webhookService.recordResult(d.getId(), new WebhookSendResult(false, 500, "HTTP 500"));
 
@@ -217,6 +243,8 @@ class WebhookBulkheadTest extends AbstractIntegrationTest {
         String chargeId = createAndPay(f, ChargeType.OPEN, "50000", "BANK-RD");
         WebhookDelivery d = webhookRepository.findByChargeIdOrderByCreatedAtAsc(chargeId).getFirst();
         d.setAttempts(d.getMaxAttempts() - 1);
+        // A result is only ever reported for a delivery that was claimed and sent.
+        d.setStatus(WebhookStatus.SENDING);
         webhookRepository.save(d);
         webhookService.recordResult(d.getId(), new WebhookSendResult(false, 500, "HTTP 500"));
 
