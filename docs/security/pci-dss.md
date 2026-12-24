@@ -12,6 +12,11 @@ we are in scope, and not pursuing certification artifacts (ASV scans, QSA audit,
 **Hard rule:** do not store any payment card data (PAN/CVV) without first designing a proper
 Cardholder Data Environment. The moment card data is stored, scope expands across the whole system.
 
+**A bank can send one unasked.** Raw bank callbacks are stored (`bank_callback.payload`), and a bank
+may fill a channel or terminal field with the payer's card number on some routes. The adapter for
+that bank must name such a field in its `CallbackShape.secretFields`, so it is redacted before the
+row is written; check a sample of real callbacks for 13–19 digit values when an adapter goes live.
+
 ## Control mapping (application-level)
 
 | Req | Control | Implementation |
