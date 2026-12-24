@@ -92,3 +92,8 @@ Fixes from a full code review. Flyway migrations V17–V21.
   inserts into either table with SQL must set `version = 0`.
 - `webhook_delivery.charge_sequence` is `not null` and unique per charge. A script that inserts
   a delivery must number it after the charge's last.
+- V20 rewrites stored demo-adapter callbacks. `ck_bank_callback_source_ip` (V11) is `NOT VALID`,
+  which exempts old rows from validation but not from the check on `UPDATE`, so V20 fails on a
+  database that still holds demo callbacks recorded before V11 (rows with a null `source_ip`).
+  Before migrating such a database, delete those rows, or drop the constraint, migrate, and add
+  it back as V11 defines it. The same applies to any script that updates old `bank_callback` rows.

@@ -76,6 +76,7 @@ class PlaywrightSmokeTest extends AbstractIntegrationTest {
     @Autowired ChargeService chargeService;
     @Autowired PaymentApplicationService paymentApplicationService;
     @Autowired com.artivisi.paymentgateway.service.ReconciliationService reconciliationService;
+    @Autowired com.artivisi.paymentgateway.service.AnalysisReportService analysisReportService;
 
     private String operatorSecret;
 
@@ -507,5 +508,105 @@ class PlaywrightSmokeTest extends AbstractIntegrationTest {
                     .contains(billNumber);
             browser.close();
         }
+    }
+
+    // --- Behaviour attached by static/js/admin.js. The Content-Security-Policy refuses inline
+    // script, so each of these works only if the shared script loaded and found its data- hook.
+
+    @Test
+    void onlyOneNavigationGroupIsOpen_andAnOutsideClickClosesIt() {
+        try (Playwright playwright = Playwright.create()) {
+            Browser browser = playwright.chromium().launch();
+            Page page = browser.newPage();
+            login(page);
+            String openGroups = "Array.from(document.querySelectorAll('details.nav-group[open]'))"
+                    + ".map(d => d.querySelector('summary').textContent.trim()).join(',')";
+
+            page.locator("details.nav-group > summary", new Page.LocatorOptions().setHasText("Operations")).click();
+            assertThat(page.evaluate(openGroups)).isEqualTo("Operations");
+
+            page.locator("details.nav-group > summary", new Page.LocatorOptions().setHasText("Setup")).click();
+            assertThat(page.evaluate(openGroups)).as("opening one closes the other").isEqualTo("Setup");
+
+            page.locator("main").first().click(new com.microsoft.playwright.Locator.ClickOptions().setPosition(5, 5));
+            assertThat(page.evaluate(openGroups)).as("a click outside closes it").isEqualTo("");
+            browser.close();
+        }
+    }
+
+    @Test
+    void theCopyButtonPutsTheFullChargeReferenceOnTheClipboard() {
+        int n = SEQ.incrementAndGet();
+        String vaNumber = "900" + String.format("%07d", n);
+        EscrowAccount escrow = escrowAccountService.create(escrowRequest("pw-copy-escrow-" + n));
+        Consumer consumer = consumerService.create(new ConsumerRequest(
+                "pw-copy-consumer-" + n, "Copy Consumer", "pw-copy-client-" + n,
+                "pw-secret", "https://hook.example/" + n, ConsumerStatus.ACTIVE));
+        String chargeId = chargeService.create(consumer, new CreateChargeRequest(
+                "COPY-REF-" + n, "Test Payer", null, null,
+                ChargeType.CLOSED, new BigDecimal("500000"), null,
+                List.of(new ChargeAccountRequest(escrow.getCode())), null, null,
+                payerKeyOf("900", vaNumber), slotKeyOf("900", vaNumber))).response().id();
+
+        try (Playwright playwright = Playwright.create()) {
+            Browser browser = playwright.chromium().launch();
+            Page page = browser.newContext(new Browser.NewContextOptions()
+                    .setPermissions(List.of("clipboard-read", "clipboard-write"))).newPage();
+            login(page);
+            page.navigate(base() + "/admin/charges?q=COPY-REF-" + n);
+            page.locator("[data-copy='" + chargeId + "']").click();
+            assertThat(page.evaluate("navigator.clipboard.readText()")).isEqualTo(chargeId);
+            browser.close();
+        }
+    }
+
+    @Test
+    void thePrintButtonOnASettlementClaimPrints() {
+        int n = SEQ.incrementAndGet();
+        var escrow = escrowAccountService.create(new EscrowAccountRequest(
+                "pw-print-" + n, "demo", HostingModel.SELF_HOSTED, TransportProtocol.REST_JSON,
+                AuthScheme.PROPRIETARY, EscrowEnvironment.SANDBOX, null, null, null, null, null, null, null, null,
+                "900900222", "Settlement Account", "90002", "942", 10,
+                null, null, new BigDecimal("0"),
+                VaAllocationStrategy.PAYER_ENCODED, 1, PayerPadding.RIGHT, "", java.util.Map.of()));
+        var run = reconciliationService.reconcile(escrow, java.time.LocalDate.parse("2026-06-25"),
+                java.util.List.of());
+
+        try (Playwright playwright = Playwright.create()) {
+            Browser browser = playwright.chromium().launch();
+            Page page = browser.newPage();
+            // Stands in for the print dialog, which a headless browser does not have.
+            page.addInitScript("window.print = () => { window.__printed = true; }");
+            login(page);
+            page.navigate(base() + "/admin/reconciliations/" + run.getId() + "/claim");
+            page.getByTestId("print-claim").click();
+            assertThat(page.evaluate("window.__printed === true")).isEqualTo(true);
+            browser.close();
+        }
+    }
+
+    @Test
+    void choosingAnEarlierAnalysisRunOpensIt() {
+        var older = analysisReportService.store(analysisReport("Earlier run", "2026-05-01T00:00:00Z"));
+        analysisReportService.store(analysisReport("Later run", "2026-06-01T00:00:00Z"));
+
+        try (Playwright playwright = Playwright.create()) {
+            Browser browser = playwright.chromium().launch();
+            Page page = browser.newPage();
+            login(page);
+            page.navigate(base() + "/admin/analysis");
+            page.selectOption("#run", older.getId());
+            page.waitForURL("**/admin/analysis/" + older.getId());
+            assertThat(page.locator("body").textContent()).contains("Earlier run");
+            browser.close();
+        }
+    }
+
+    private static com.artivisi.paymentgateway.dto.AnalysisReportRequest analysisReport(String title, String generatedAt) {
+        return new com.artivisi.paymentgateway.dto.AnalysisReportRequest(
+                "collection-aging", title, "browser test", null, java.time.Instant.parse(generatedAt),
+                List.of(new com.artivisi.paymentgateway.dto.AnalysisReportRequest.Cohort(
+                        "all", "All bills", 10, 6, 12, new BigDecimal("1000000"), new BigDecimal("600000"))),
+                null, null);
     }
 }
