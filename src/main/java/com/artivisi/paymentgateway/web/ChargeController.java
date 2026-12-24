@@ -9,6 +9,7 @@ import com.artivisi.paymentgateway.service.ChargeService;
 import com.artivisi.paymentgateway.service.ConsumerAuthService;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -85,5 +86,20 @@ public class ChargeController {
             @Valid @RequestBody RepriceChargeRequest request) {
         Consumer consumer = consumerAuthService.authenticate(clientId, clientSecret);
         return chargeService.reprice(consumer, id, request.amount());
+    }
+
+    /**
+     * Two requests changed the same charge at once and this one lost. Nothing was written; the
+     * caller repeats the request and it is decided on the state the other one left.
+     *
+     * <p>Declared here and not in the shared advice on purpose: that advice also answers bank
+     * callbacks, and what a bank is told when a notification fails is its adapter's to decide.
+     */
+    @org.springframework.web.bind.annotation.ExceptionHandler(org.springframework.dao.OptimisticLockingFailureException.class)
+    public ProblemDetail handleConcurrentChange(org.springframework.dao.OptimisticLockingFailureException e) {
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT,
+                "the charge was changed by another request at the same time; nothing was written, retry");
+        problem.setProperty("code", "CONCURRENT_CHANGE");
+        return problem;
     }
 }

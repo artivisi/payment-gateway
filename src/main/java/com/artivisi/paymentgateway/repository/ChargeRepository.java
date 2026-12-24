@@ -26,6 +26,15 @@ public interface ChargeRepository extends JpaRepository<Charge, String> {
     @Query("select c from Charge c where c.id = :id")
     Optional<Charge> lockById(@Param("id") String id);
 
+    /**
+     * A consumer's own charge, row-locked. Every change to a charge starts here or at
+     * {@link #lockById}: read without the lock, a charge can be paid between the read and the
+     * write, and the write then puts the unpaid state back.
+     */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select c from Charge c where c.id = :id and c.consumer.id = :consumerId")
+    Optional<Charge> lockByIdAndConsumerId(@Param("id") String id, @Param("consumerId") String consumerId);
+
     @Query("select c from Charge c join fetch c.consumer order by c.createdAt desc")
     List<Charge> findRecentWithConsumer(Pageable pageable);
 

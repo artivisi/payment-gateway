@@ -8,6 +8,7 @@ import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
+import jakarta.persistence.Version;
 import lombok.Getter;
 import lombok.Setter;
 import org.hibernate.annotations.CreationTimestamp;
@@ -62,6 +63,13 @@ public class Charge {
     private ChargeStatus status;
 
     private Instant expiresAt;
+
+    /**
+     * Optimistic-lock version. Writers serialize on the charge's row lock; this is the backstop that
+     * turns a writer which skipped the lock into a refused update, not a silent overwrite.
+     */
+    @Version
+    private Long version;
 
     @CreationTimestamp
     private Instant createdAt;

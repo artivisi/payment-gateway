@@ -1,16 +1,11 @@
 package com.artivisi.paymentgateway.service;
 
 import com.artivisi.paymentgateway.entity.Charge;
-import com.artivisi.paymentgateway.entity.ChargeStatus;
-import com.artivisi.paymentgateway.entity.VirtualAccount;
-import com.artivisi.paymentgateway.entity.VirtualAccountStatus;
 import com.artivisi.paymentgateway.repository.ChargeRepository;
-import com.artivisi.paymentgateway.repository.VirtualAccountRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.util.List;
@@ -37,61 +32,39 @@ public class ExpiryReaper {
 
     private static final Logger log = LoggerFactory.getLogger(ExpiryReaper.class);
 
-    private static final List<ChargeStatus> EXPIRABLE = List.of(ChargeStatus.ACTIVE);
-
     private final ChargeRepository chargeRepository;
-    private final VirtualAccountRepository virtualAccountRepository;
-    private final AuditService auditService;
+    private final ExpiredChargeVaRetirer retirer;
 
-    public ExpiryReaper(ChargeRepository chargeRepository,
-                        VirtualAccountRepository virtualAccountRepository,
-                        AuditService auditService) {
+    public ExpiryReaper(ChargeRepository chargeRepository, ExpiredChargeVaRetirer retirer) {
         this.chargeRepository = chargeRepository;
-        this.virtualAccountRepository = virtualAccountRepository;
-        this.auditService = auditService;
+        this.retirer = retirer;
     }
 
     @Scheduled(fixedDelayString = "${gateway.reaper.interval-ms}")
     public void sweep() {
-        List<Charge> expired = chargeRepository.findExpired(Instant.now(), EXPIRABLE);
+        List<Charge> expired = chargeRepository.findExpired(Instant.now(), ExpiredChargeVaRetirer.EXPIRABLE);
         if (expired.isEmpty()) {
             return;
         }
         log.info("ExpiryReaper: retiring VAs for {} expired charge(s)", expired.size());
+        int failed = 0;
         for (Charge charge : expired) {
-            expireOne(charge.getId());
+            try {
+                expireOne(charge.getId());
+            } catch (RuntimeException e) {
+                // One charge that cannot be retired must not hold up the numbers behind it. It is
+                // selected again on the next sweep, and says so here every time until it is fixed.
+                failed++;
+                log.error("ExpiryReaper: could not retire the VAs of charge {}", charge.getId(), e);
+            }
+        }
+        if (failed > 0) {
+            log.error("ExpiryReaper: {} of {} expired charge(s) could not be retired", failed, expired.size());
         }
     }
 
-    /** Expire a single charge in its own transaction so one failure doesn't abort the sweep. */
-    @Transactional
+    /** One charge, in its own transaction, re-checked under its lock. See {@link ExpiredChargeVaRetirer}. */
     public void expireOne(String chargeId) {
-        chargeRepository.findById(chargeId).ifPresent(charge -> {
-            if (!EXPIRABLE.contains(charge.getStatus())) {
-                return;
-            }
-            List<VirtualAccount> vas = virtualAccountRepository.findByChargeId(chargeId);
-            int retired = 0;
-            for (VirtualAccount va : vas) {
-                if (va.getStatus() == VirtualAccountStatus.ACTIVE) {
-                    va.setStatus(VirtualAccountStatus.EXPIRED);
-                    virtualAccountRepository.save(va);
-                    retired++;
-                }
-            }
-            // An audit event records a state change; a sweep that retired nothing did not make one.
-            // Writing it unconditionally is what let a repeating no-op bury the log (see
-            // ChargeRepository#findExpired), and an audit trail nobody can read is not a control.
-            if (retired == 0) {
-                return;
-            }
-            // Deliberately NOT charge.setStatus(EXPIRED) — see the class javadoc. The debt is still
-            // owed and still reportable; it simply cannot be collected on this VA any more.
-            auditService.recordAs("system", "CHARGE_VA_RETIRED_ON_EXPIRY", "Charge", chargeId,
-                    "retiredVas=" + retired
-                            + " consumerReference=" + charge.getConsumerReference()
-                            + " expiresAt=" + charge.getExpiresAt()
-                            + " chargeStatus=" + charge.getStatus() + " (unchanged)");
-        });
+        retirer.retire(chargeId);
     }
 }

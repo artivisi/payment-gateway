@@ -17,6 +17,8 @@ import com.artivisi.paymentgateway.repository.ChargeRepository;
 import com.artivisi.paymentgateway.repository.PaymentRepository;
 import com.artivisi.paymentgateway.config.ReversalProperties;
 import com.artivisi.paymentgateway.repository.VirtualAccountRepository;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.LockModeType;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -43,6 +45,7 @@ public class PaymentApplicationService {
     private final ReversalProperties reversalProperties;
     private final AuditService auditService;
     private final VaNumberResolver vaNumberResolver;
+    private final EntityManager entityManager;
 
     public PaymentApplicationService(VirtualAccountRepository virtualAccountRepository,
                                      ChargeRepository chargeRepository,
@@ -50,7 +53,9 @@ public class PaymentApplicationService {
                                      WebhookService webhookService,
                                      ReversalProperties reversalProperties,
                                      AuditService auditService,
-                                     VaNumberResolver vaNumberResolver) {
+                                     VaNumberResolver vaNumberResolver,
+                                     EntityManager entityManager) {
+        this.entityManager = entityManager;
         this.virtualAccountRepository = virtualAccountRepository;
         this.chargeRepository = chargeRepository;
         this.paymentRepository = paymentRepository;
@@ -178,6 +183,18 @@ public class PaymentApplicationService {
                 .orElseThrow(() -> new NotFoundException(
                         "no payment to reverse for reference " + bankReference));
 
+        // The lock first, then the payment read again under it. The lookup above ran before the
+        // lock, so a second copy of this reversal can commit in between: both see ACCEPTED, the
+        // loser waits here, and without the second read it would subtract the amount again and
+        // tell the consumer about a reversal that had already happened.
+        //
+        // Both are refreshed, not looked up: finding the payment has already brought its charge
+        // into this persistence context, and a query for a row the context holds hands back the
+        // copy it holds. refresh reads the row again, here with the row lock.
+        Charge charge = payment.getCharge();
+        entityManager.refresh(charge, LockModeType.PESSIMISTIC_WRITE);
+        entityManager.refresh(payment);
+
         if (payment.getStatus() == PaymentStatus.REVERSED) {
             return payment;
         }
@@ -190,9 +207,6 @@ public class PaymentApplicationService {
             throw new InvalidPaymentException("reversal window of "
                     + reversalProperties.windowMinutes() + " minutes exceeded");
         }
-
-        Charge charge = chargeRepository.lockById(payment.getCharge().getId())
-                .orElseThrow(() -> new NotFoundException("charge not found for reversal"));
         if (charge.getStatus() == ChargeStatus.CANCELLED) {
             throw new InvalidPaymentException("charge is cancelled");
         }

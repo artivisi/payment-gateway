@@ -16,8 +16,11 @@ import com.artivisi.paymentgateway.exception.NotFoundException;
 import com.artivisi.paymentgateway.repository.ChargeRepository;
 import com.artivisi.paymentgateway.repository.EscrowAccountRepository;
 import com.artivisi.paymentgateway.repository.VirtualAccountRepository;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
@@ -35,13 +38,21 @@ public class ChargeService {
     private final VaNumberAllocator vaNumberAllocator;
     private final AuditService auditService;
     private final WebhookService webhookService;
+    private final TransactionTemplate transaction;
+
+    /** One charge per consumer reference. Named in V1; a rename there must be a rename here. */
+    private static final String UQ_CONSUMER_REFERENCE = "uq_charge_consumer_reference";
+    /** One ACTIVE virtual account per escrow and number. */
+    private static final String UQ_VA_ACTIVE = "uq_va_escrow_number_active";
 
     public ChargeService(ChargeRepository chargeRepository,
                          VirtualAccountRepository virtualAccountRepository,
                          EscrowAccountRepository escrowAccountRepository,
                          VaNumberAllocator vaNumberAllocator,
                          AuditService auditService,
-                         WebhookService webhookService) {
+                         WebhookService webhookService,
+                         PlatformTransactionManager transactionManager) {
+        this.transaction = new TransactionTemplate(transactionManager);
         this.chargeRepository = chargeRepository;
         this.virtualAccountRepository = virtualAccountRepository;
         this.escrowAccountRepository = escrowAccountRepository;
@@ -54,8 +65,68 @@ public class ChargeService {
     public record CreateChargeOutcome(ChargeResponse response, boolean created) {
     }
 
-    @Transactional
+    /**
+     * Create the charge, or answer with the one this consumer reference already names.
+     *
+     * <p>Not {@code @Transactional} itself: the work runs in a transaction of its own so that
+     * losing a race can be answered properly. The checks inside read first and insert after, so
+     * two requests arriving together both pass them, and the database's unique constraints decide.
+     * The loser's transaction is dead at that point; only outside it can the answer be looked up —
+     * the same answer the request would have got a moment later: the existing charge for a repeated
+     * reference, or the structured number conflict. Left untranslated it was a 500, to a consumer
+     * whose only way to learn which bill holds the number is that conflict.
+     */
     public CreateChargeOutcome create(Consumer consumer, CreateChargeRequest request) {
+        try {
+            return transaction.execute(status -> createInTransaction(consumer, request));
+        } catch (DataIntegrityViolationException e) {
+            String constraint = violatedConstraint(e);
+            if (UQ_CONSUMER_REFERENCE.equals(constraint)) {
+                return transaction.execute(status -> existingOutcome(consumer, request)).orElseThrow(() -> e);
+            }
+            if (UQ_VA_ACTIVE.equals(constraint)) {
+                throw transaction.execute(status -> holderOfRequestedNumber(consumer, request)).orElseThrow(() -> e);
+            }
+            throw e;
+        }
+    }
+
+    private Optional<CreateChargeOutcome> existingOutcome(Consumer consumer, CreateChargeRequest request) {
+        return chargeRepository
+                .findByConsumerIdAndConsumerReference(consumer.getId(), request.consumerReference())
+                .map(charge -> new CreateChargeOutcome(
+                        ChargeResponse.from(charge, virtualAccountRepository.findByChargeId(charge.getId())), false));
+    }
+
+    /** The conflict for whichever of the requested numbers is held ACTIVE by another charge. */
+    private Optional<VaNumberBusyException> holderOfRequestedNumber(Consumer consumer, CreateChargeRequest request) {
+        for (ChargeAccountRequest account : request.accounts()) {
+            Optional<EscrowAccount> escrow = escrowAccountRepository.findByCode(account.escrowCode());
+            if (escrow.isEmpty()) {
+                continue;
+            }
+            VaNumberAllocator.AllocatedNumber allocated =
+                    vaNumberAllocator.allocate(escrow.get(), request.payerKey(), request.slotKey());
+            Optional<VirtualAccount> held = virtualAccountRepository.findByEscrowAccountIdAndVaNumberAndStatus(
+                    escrow.get().getId(), allocated.vaNumber(), VirtualAccountStatus.ACTIVE);
+            if (held.isPresent()) {
+                return Optional.of(busy(consumer, escrow.get(), allocated, held.get()));
+            }
+        }
+        return Optional.empty();
+    }
+
+    /** The name of the constraint the database refused on, or null when it named none. */
+    private static String violatedConstraint(DataIntegrityViolationException e) {
+        for (Throwable cause = e; cause != null; cause = cause.getCause()) {
+            if (cause instanceof org.hibernate.exception.ConstraintViolationException violation) {
+                return violation.getConstraintName();
+            }
+        }
+        return null;
+    }
+
+    private CreateChargeOutcome createInTransaction(Consumer consumer, CreateChargeRequest request) {
         Optional<Charge> existing = chargeRepository
                 .findByConsumerIdAndConsumerReference(consumer.getId(), request.consumerReference());
         if (existing.isPresent()) {
@@ -137,6 +208,16 @@ public class ChargeService {
                 sameConsumer ? holder.getConsumerReference() : null);
     }
 
+    /**
+     * The consumer's charge under its row lock — the first thing every change to a charge does.
+     * A payment takes the same lock, so the status and paid amount read here are the ones the
+     * change is decided on and written against.
+     */
+    private Charge lockOwn(Consumer consumer, String id) {
+        return chargeRepository.lockByIdAndConsumerId(id, consumer.getId())
+                .orElseThrow(() -> new NotFoundException("charge not found: " + id));
+    }
+
     @Transactional(readOnly = true)
     public ChargeResponse get(Consumer consumer, String id) {
         Charge charge = chargeRepository.findByIdAndConsumerId(id, consumer.getId())
@@ -156,10 +237,22 @@ public class ChargeService {
      * <p>Reactivation is refused, loudly, if some other generation now holds the number ACTIVE.
      * Silently leaving the VA retired would hand back a charge that cannot be paid.
      */
-    @Transactional
     public ChargeResponse extendExpiry(Consumer consumer, String id, java.time.Instant expiresAt) {
-        Charge charge = chargeRepository.findByIdAndConsumerId(id, consumer.getId())
-                .orElseThrow(() -> new NotFoundException("charge not found: " + id));
+        try {
+            return transaction.execute(status -> extendExpiryInTransaction(consumer, id, expiresAt));
+        } catch (DataIntegrityViolationException e) {
+            // The check below found the number free and another charge took it before this one
+            // committed. Same refusal as when the check itself finds it taken.
+            if (UQ_VA_ACTIVE.equals(violatedConstraint(e))) {
+                throw new InvalidRequestException("cannot restore a VA number of charge " + id
+                        + ": it became active on another charge");
+            }
+            throw e;
+        }
+    }
+
+    private ChargeResponse extendExpiryInTransaction(Consumer consumer, String id, java.time.Instant expiresAt) {
+        Charge charge = lockOwn(consumer, id);
         if (charge.getStatus() != ChargeStatus.ACTIVE) {
             throw new InvalidRequestException(
                     "cannot move the deadline of a " + charge.getStatus() + " charge");
@@ -203,8 +296,7 @@ public class ChargeService {
      */
     @Transactional
     public ChargeResponse reprice(Consumer consumer, String id, BigDecimal amount) {
-        Charge charge = chargeRepository.findByIdAndConsumerId(id, consumer.getId())
-                .orElseThrow(() -> new NotFoundException("charge not found: " + id));
+        Charge charge = lockOwn(consumer, id);
         if (charge.getStatus() != ChargeStatus.ACTIVE) {
             throw new InvalidRequestException("cannot reprice a " + charge.getStatus() + " charge");
         }
@@ -220,8 +312,7 @@ public class ChargeService {
 
     @Transactional
     public ChargeResponse cancel(Consumer consumer, String id) {
-        Charge charge = chargeRepository.findByIdAndConsumerId(id, consumer.getId())
-                .orElseThrow(() -> new NotFoundException("charge not found: " + id));
+        Charge charge = lockOwn(consumer, id);
         if (charge.getStatus() == ChargeStatus.PAID) {
             throw new InvalidRequestException("cannot cancel a paid charge");
         }
