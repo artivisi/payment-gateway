@@ -94,6 +94,10 @@ class PlaywrightSmokeTest extends AbstractIntegrationTest {
             o.setFailedAttempts(0);
             return operatorRepository.save(o);
         });
+        // A TOTP code is accepted once, and these tests log the same operator in several times
+        // inside one thirty-second step. Each test starts as a fresh thirty seconds would.
+        op.setMfaLastTimeStep(null);
+        operatorRepository.save(op);
         this.operatorSecret = op.getMfaSecret();
     }
 

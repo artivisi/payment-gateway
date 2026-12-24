@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="en" xmlns:th="http://www.thymeleaf.org">
+<head th:replace="~{fragments :: head('Device tokens')}"></head>
+<body class="bg-slate-50 text-slate-800">
+<nav th:replace="~{fragments :: navbar('devicetoken')}"></nav>
+<main class="mx-auto max-w-7xl px-4 py-8" data-testid="device-token-list">
+    <div class="mb-6">
+        <h1 class="page-title">Device tokens</h1>
+        <p class="page-sub">
+            Bearer tokens issued to command-line clients through the device flow. Each acts with its
+            operator's current permissions until it expires or is revoked here.
+        </p>
+    </div>
+
+    <div th:if="${message}" class="flash-ok" th:text="${message}"></div>
+    <div th:if="${error}" class="flash-error" th:text="${error}"></div>
+
+    <div class="card overflow-x-auto" th:unless="${#lists.isEmpty(tokens)}">
+        <table class="min-w-full divide-y divide-slate-200">
+            <thead class="bg-slate-50">
+            <tr>
+                <th class="th">Operator</th>
+                <th class="th">Device</th>
+                <th class="th">Client</th>
+                <th class="th">Issued</th>
+                <th class="th">Expires</th>
+                <th class="th">Last used</th>
+                <th class="th"></th>
+            </tr>
+            </thead>
+            <tbody class="divide-y divide-slate-100">
+            <tr th:each="t : ${tokens}" data-testid="device-token-row">
+                <td class="td" th:text="${t.operator.username}">operator</td>
+                <td class="td" th:text="${t.deviceName} ?: '—'">device</td>
+                <td class="td font-mono text-xs" th:text="${t.clientId}">client</td>
+                <td class="td" th:text="${t.createdAt}">issued</td>
+                <td class="td">
+                    <span th:if="${t.expiresAt == null}">never</span>
+                    <span th:if="${t.expiresAt != null}"
+                          th:text="${t.expiresAt}">expires</span>
+                    <span th:unless="${t.active}" class="badge-muted">Expired</span>
+                </td>
+                <td class="td">
+                    <span th:if="${t.lastUsedAt == null}">—</span>
+                    <span th:if="${t.lastUsedAt != null}"
+                          th:text="${t.lastUsedIp == null} ? ${t.lastUsedAt} : ${t.lastUsedAt} + ' from ' + ${t.lastUsedIp}">last used</span>
+                </td>
+                <td class="td">
+                    <form method="post" th:action="@{/admin/device-tokens/{id}/revoke(id=${t.id})}">
+                        <button class="action-link-danger" data-testid="device-token-revoke">Revoke</button>
+                    </form>
+                </td>
+            </tr>
+            </tbody>
+        </table>
+    </div>
+
+    <div th:if="${#lists.isEmpty(tokens)}" class="empty-state">
+        No device tokens in force.
+    </div>
+</main>
+<footer th:replace="~{fragments :: footer}"></footer>
+</body>
+</html>

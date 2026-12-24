@@ -50,6 +50,12 @@ public class Operator {
 
     private boolean mfaEnabled;
 
+    /** Consecutive wrong TOTP codes. Separate from {@link #failedAttempts}, which a right password clears. */
+    private int mfaFailedAttempts;
+
+    /** RFC 6238 time step of the last accepted code; a code at or before it is a replay. */
+    private Long mfaLastTimeStep;
+
     private boolean mustChangePassword;
 
     private Instant lastLoginAt;

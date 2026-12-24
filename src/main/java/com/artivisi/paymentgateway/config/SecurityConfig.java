@@ -3,7 +3,6 @@ package com.artivisi.paymentgateway.config;
 import com.artivisi.paymentgateway.adapter.spi.BankAdapter;
 import com.artivisi.paymentgateway.adapter.spi.BankAdapterRegistry;
 import com.artivisi.paymentgateway.repository.BankIpRuleRepository;
-import com.artivisi.paymentgateway.repository.OperatorRepository;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -45,10 +44,10 @@ public class SecurityConfig {
     }
 
     @Bean
-    public SecurityFilterChain securityFilterChain(HttpSecurity http, OperatorRepository operatorRepository,
+    public SecurityFilterChain securityFilterChain(HttpSecurity http, OperatorDetailsService operatorDetailsService,
                                                    DeviceTokenAuthenticationFilter deviceTokenFilter)
             throws Exception {
-        AdminAccessGuardFilter guard = new AdminAccessGuardFilter(operatorRepository);
+        AdminAccessGuardFilter guard = new AdminAccessGuardFilter(operatorDetailsService);
         http
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers("/login", "/css/**", "/js/**", "/img/**", "/favicon.ico").permitAll()
@@ -71,6 +70,10 @@ public class SecurityConfig {
                         // blanket /api/** rule below swept them in, and until 2026-08-25 anyone on
                         // the internet could read the escrow configuration and the consumer registry
                         // and reach the escrow-create handler. Same permissions as the screens.
+                        // Running a reconciliation through the API always recovers: it creates
+                        // payments and forwards webhooks. That is not managing an escrow.
+                        .requestMatchers(HttpMethod.POST, "/api/escrow-accounts/*/reconciliations/**")
+                        .hasAuthority("RECONCILIATION_MANAGE")
                         .requestMatchers(HttpMethod.POST, "/api/escrow-accounts/**").hasAuthority("ESCROW_MANAGE")
                         .requestMatchers("/api/escrow-accounts/**").hasAuthority("ESCROW_VIEW")
                         .requestMatchers(HttpMethod.POST, "/api/consumers/**").hasAuthority("CONSUMER_MANAGE")
@@ -81,6 +84,8 @@ public class SecurityConfig {
                         .requestMatchers("/change-password", "/mfa", "/mfa/enroll").authenticated()
                         // Permission-based RBAC (feature -> permission). View vs manage split where it matters.
                         .requestMatchers("/admin/operators/**").hasAuthority("OPERATOR_MANAGE")
+                        // A device token acts as its operator, so revoking one is operator management.
+                        .requestMatchers("/admin/device-tokens/**").hasAuthority("OPERATOR_MANAGE")
                         .requestMatchers("/admin/roles/**").hasAuthority("ROLE_MANAGE")
                         .requestMatchers("/admin/bank-ip-rules/**").hasAuthority("BANK_IP_MANAGE")
                         .requestMatchers(HttpMethod.POST, "/admin/escrow-accounts/**").hasAuthority("ESCROW_MANAGE")
@@ -92,11 +97,16 @@ public class SecurityConfig {
                         .requestMatchers("/admin/webhooks/**").hasAuthority("WEBHOOK_VIEW")
                         .requestMatchers("/admin/charges/**").hasAuthority("CHARGE_VIEW")
                         .requestMatchers("/admin/payments/**").hasAuthority("PAYMENT_VIEW")
+                        // An import recovers unless told not to, so every POST here can end in a
+                        // payment. Reading the runs must not carry that.
+                        .requestMatchers(HttpMethod.POST, "/admin/reconciliations/**")
+                        .hasAuthority("RECONCILIATION_MANAGE")
                         .requestMatchers("/admin/reconciliations/**").hasAuthority("RECONCILIATION_VIEW")
                         .requestMatchers("/admin/audit/**").hasAuthority("AUDIT_VIEW")
                         .requestMatchers("/admin/analysis/**").hasAuthority("ANALYSIS_VIEW")
                         // Approving a device is a normal operator action; the token it mints inherits
-                        // that operator's permissions and no more.
+                        // that operator's permissions and no more. AdminAccessGuardFilter requires the
+                        // full step-up here as it does for /admin.
                         .requestMatchers("/device", "/device/**").authenticated()
                         // Dashboard + any other admin path: just an authenticated operator.
                         .requestMatchers("/admin", "/admin/").authenticated()

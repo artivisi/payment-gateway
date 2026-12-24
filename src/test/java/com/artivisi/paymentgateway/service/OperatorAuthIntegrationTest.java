@@ -77,8 +77,24 @@ class OperatorAuthIntegrationTest extends AbstractIntegrationTest {
 
         assertThat(operatorService.completeMfaEnrolment(username, secret, code(secret))).isTrue();
         assertThat(operatorRepository.findByUsername(username).orElseThrow().isMfaEnabled()).isTrue();
-        assertThat(operatorService.verifyMfa(username, code(secret))).isTrue();
+        // The code that enrolled is spent: a code is accepted once, so the next login needs the
+        // next one. The following time step is inside the window the verifier tolerates.
+        assertThat(operatorService.verifyMfa(username, code(secret))).isFalse();
+        assertThat(operatorService.verifyMfa(username, nextCode(secret))).isTrue();
         assertThat(operatorService.verifyMfa(username, "000000")).isFalse();
+    }
+
+    @Test
+    void enrolledOperator_cannotBeEnrolledAgain() {
+        String username = user("re-enrol");
+        operatorService.create(username, "R", operatorRoleId(), "password-123456");
+        String secret = totpService.generateSecret();
+        operatorService.completeMfaEnrolment(username, secret, code(secret));
+
+        String replacement = totpService.generateSecret();
+        assertThatThrownBy(() -> operatorService.completeMfaEnrolment(username, replacement, code(replacement)))
+                .isInstanceOf(IllegalStateException.class);
+        assertThat(operatorRepository.findByUsername(username).orElseThrow().getMfaSecret()).isEqualTo(secret);
     }
 
     @Test
@@ -97,8 +113,16 @@ class OperatorAuthIntegrationTest extends AbstractIntegrationTest {
     }
 
     private String code(String secret) {
+        return codeAt(secret, 0);
+    }
+
+    private String nextCode(String secret) {
+        return codeAt(secret, 1);
+    }
+
+    private String codeAt(String secret, int stepsAhead) {
         try {
-            long counter = Math.floorDiv(new SystemTimeProvider().getTime(), 30);
+            long counter = Math.floorDiv(new SystemTimeProvider().getTime(), 30) + stepsAhead;
             return new DefaultCodeGenerator().generate(secret, counter);
         } catch (CodeGenerationException e) {
             throw new IllegalStateException(e);

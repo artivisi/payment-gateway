@@ -1,6 +1,7 @@
 package com.artivisi.paymentgateway.web;
 
 import com.artivisi.paymentgateway.config.AdminAccessGuardFilter;
+import com.artivisi.paymentgateway.entity.Operator;
 import com.artivisi.paymentgateway.service.OperatorService;
 import com.artivisi.paymentgateway.service.TotpService;
 import jakarta.servlet.http.HttpSession;
@@ -57,6 +58,10 @@ public class AuthController {
 
     @GetMapping("/mfa/enroll")
     public String enrollForm(Principal principal, HttpSession session, Model model) {
+        String elsewhere = stepBeforeEnrolment(principal);
+        if (elsewhere != null) {
+            return elsewhere;
+        }
         String secret = (String) session.getAttribute(ENROLL_SECRET);
         if (secret == null) {
             secret = totpService.generateSecret();
@@ -70,6 +75,10 @@ public class AuthController {
     @PostMapping("/mfa/enroll")
     public String enroll(Principal principal, HttpSession session,
                          @RequestParam String code, Model model) {
+        String elsewhere = stepBeforeEnrolment(principal);
+        if (elsewhere != null) {
+            return elsewhere;
+        }
         String secret = (String) session.getAttribute(ENROLL_SECRET);
         if (secret == null || !operatorService.completeMfaEnrolment(principal.getName(), secret, code)) {
             model.addAttribute("error", "Invalid code. Scan the QR and enter the current 6-digit code.");
@@ -80,6 +89,22 @@ public class AuthController {
         session.removeAttribute(ENROLL_SECRET);
         session.setAttribute(AdminAccessGuardFilter.MFA_VERIFIED, Boolean.TRUE);
         return "redirect:/admin";
+    }
+
+    /**
+     * Enrolment is for an operator with no second factor, after any forced password change. An
+     * operator who has one is sent to prove it: this page is reachable with a password alone, and
+     * must not hand out a replacement.
+     */
+    private String stepBeforeEnrolment(Principal principal) {
+        Operator operator = operatorService.getByUsername(principal.getName());
+        if (operator.isMustChangePassword()) {
+            return "redirect:/change-password";
+        }
+        if (operator.isMfaEnabled()) {
+            return "redirect:/mfa";
+        }
+        return null;
     }
 
     @GetMapping("/mfa")

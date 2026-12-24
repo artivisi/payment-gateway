@@ -14,7 +14,9 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
+import java.util.OptionalLong;
 
 /** Operator account lifecycle: bootstrap, CRUD, password change, and TOTP MFA enrolment/verification. */
 @Service
@@ -57,6 +59,7 @@ public class OperatorService {
         admin.setEnabled(true);
         admin.setFailedAttempts(0);
         admin.setMfaEnabled(false);
+        admin.setMfaFailedAttempts(0);
         admin.setMustChangePassword(true);
         repository.save(admin);
         log.warn("Seeded bootstrap ADMIN operator '{}' (must change password + enrol MFA on first login).",
@@ -67,6 +70,11 @@ public class OperatorService {
     @Transactional(readOnly = true)
     public List<Operator> list() {
         return repository.findAllByOrderByUsernameAsc();
+    }
+
+    @Transactional(readOnly = true)
+    public Operator getByUsername(String username) {
+        return require(username);
     }
 
     @Transactional(readOnly = true)
@@ -90,6 +98,7 @@ public class OperatorService {
         op.setEnabled(true);
         op.setFailedAttempts(0);
         op.setMfaEnabled(false);
+        op.setMfaFailedAttempts(0);
         op.setMustChangePassword(true);
         Operator saved = repository.save(op);
         auditService.record("OPERATOR_CREATED", "Operator", saved.getId(),
@@ -127,6 +136,7 @@ public class OperatorService {
         op.setPasswordHash(passwordEncoder.encode(temporaryPassword));
         op.setMustChangePassword(true);
         op.setFailedAttempts(0);
+        op.setMfaFailedAttempts(0);
         op.setLockedUntil(null);
         repository.save(op);
         auditService.record("OPERATOR_PASSWORD_RESET", "Operator", id, "username=" + op.getUsername());
@@ -138,6 +148,8 @@ public class OperatorService {
         Operator op = get(id);
         op.setMfaEnabled(false);
         op.setMfaSecret(null);
+        op.setMfaFailedAttempts(0);
+        op.setMfaLastTimeStep(null);
         repository.save(op);
         auditService.record("OPERATOR_MFA_RESET", "Operator", id, "username=" + op.getUsername());
     }
@@ -158,31 +170,83 @@ public class OperatorService {
         auditService.recordAs(username, "OPERATOR_PASSWORD_CHANGED", "Operator", op.getId(), null);
     }
 
-    /** Verify the first code against a pending secret and persist enrolment. */
+    /**
+     * Verify the first code against a pending secret and persist enrolment.
+     *
+     * <p>Only for an operator who has no second factor yet. Enrolment is reachable with a password
+     * alone — it has to be, the operator has nothing else at that point — so if it also replaced an
+     * existing secret, a stolen password would be enough to swap the victim's authenticator for the
+     * thief's. A lost authenticator is an administrator's reset, which is audited under their name.
+     */
     @Transactional
     public boolean completeMfaEnrolment(String username, String pendingSecret, String code) {
-        if (!totpService.verify(pendingSecret, code)) {
+        Operator op = lock(username);
+        if (op.isMfaEnabled()) {
+            throw new IllegalStateException("Operator " + username
+                    + " already has MFA enrolled; an administrator must reset it before a new enrolment.");
+        }
+        OptionalLong step = totpService.matchingTimeStep(pendingSecret, code);
+        if (step.isEmpty()) {
             return false;
         }
-        Operator op = require(username);
         op.setMfaSecret(pendingSecret);
         op.setMfaEnabled(true);
+        op.setMfaFailedAttempts(0);
+        op.setMfaLastTimeStep(step.getAsLong());
         op.setLastLoginAt(Instant.now());
         repository.save(op);
         auditService.recordAs(username, "OPERATOR_MFA_ENROLLED", "Operator", op.getId(), null);
         return true;
     }
 
+    /**
+     * The second factor. A wrong code is counted, audited, and locks the account at the same
+     * threshold as wrong passwords: six digits with three valid at any moment is a search an
+     * unthrottled client finishes in under an hour. A code is accepted once — its time step is
+     * recorded, and that step or any earlier one is refused afterwards.
+     */
     @Transactional
     public boolean verifyMfa(String username, String code) {
-        Operator op = require(username);
-        if (!totpService.verify(op.getMfaSecret(), code)) {
+        Operator op = lock(username);
+        if (!op.isEnabled() || op.isLocked()) {
+            auditService.recordAs(username, "AUTH_MFA_FAILED", "Operator", op.getId(),
+                    op.isEnabled() ? "account locked" : "account disabled");
             return false;
         }
+        OptionalLong step = totpService.matchingTimeStep(op.getMfaSecret(), code);
+        if (step.isEmpty()) {
+            registerMfaFailure(op, "wrong code");
+            return false;
+        }
+        if (op.getMfaLastTimeStep() != null && step.getAsLong() <= op.getMfaLastTimeStep()) {
+            registerMfaFailure(op, "code already used");
+            return false;
+        }
+        op.setMfaFailedAttempts(0);
+        op.setMfaLastTimeStep(step.getAsLong());
         op.setLastLoginAt(Instant.now());
         repository.save(op);
         auditService.recordAs(username, "AUTH_MFA_VERIFIED", "Operator", op.getId(), null);
         return true;
+    }
+
+    private void registerMfaFailure(Operator op, String reason) {
+        op.setMfaFailedAttempts(op.getMfaFailedAttempts() + 1);
+        auditService.recordAs(op.getUsername(), "AUTH_MFA_FAILED", "Operator", op.getId(), reason);
+        if (op.getMfaFailedAttempts() >= properties.maxFailedAttempts()) {
+            op.setLockedUntil(Instant.now().plus(properties.lockMinutes(), ChronoUnit.MINUTES));
+            auditService.recordAs(op.getUsername(), "AUTH_ACCOUNT_LOCKED", "Operator", op.getId(),
+                    "locked after " + op.getMfaFailedAttempts() + " wrong MFA codes");
+            // The lock is the penalty. Carrying the count past it would lock the operator again on
+            // their first mistyped code after the window, for another full window.
+            op.setMfaFailedAttempts(0);
+        }
+        repository.save(op);
+    }
+
+    private Operator lock(String username) {
+        return repository.lockByUsername(username)
+                .orElseThrow(() -> new NotFoundException("Operator not found: " + username));
     }
 
     private Operator require(String username) {
