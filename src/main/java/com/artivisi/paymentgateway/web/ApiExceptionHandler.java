@@ -85,6 +85,15 @@ public class ApiExceptionHandler {
         return ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, e.getMessage());
     }
 
+    /**
+     * A form that needs a file part, posted without one (or not as multipart at all). Left
+     * unhandled it is a 500 with a stack trace in the log for what is the caller's mistake.
+     */
+    @ExceptionHandler(org.springframework.web.multipart.MultipartException.class)
+    public ProblemDetail handleNotMultipart(org.springframework.web.multipart.MultipartException e) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.BAD_REQUEST, "A file upload was expected.");
+    }
+
     @ExceptionHandler(InvalidPaymentException.class)
     public ProblemDetail handleInvalidPayment(InvalidPaymentException e) {
         return ProblemDetail.forStatusAndDetail(HttpStatus.UNPROCESSABLE_ENTITY, e.getMessage());

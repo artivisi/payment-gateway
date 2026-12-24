@@ -167,6 +167,24 @@ class AdminRbacHttpIntegrationTest extends AbstractIntegrationTest {
                 .then().statusCode(302).header("Location", endsWith("/admin/consumers"));
     }
 
+    /**
+     * The import form posted without its file part is a bad request, not a server error. Found by
+     * the authenticated DAST scan, which submits every form it finds as plain url-encoded fields.
+     */
+    @Test
+    void anImportPostedWithoutAFile_isABadRequest() {
+        SessionFilter session = login(adminUser, adminSecret);
+        String csrf = csrfFrom(given().filter(session).get("/change-password").asString());
+
+        given().filter(session).redirects().follow(false)
+                .formParam("_csrf", csrf)
+                .formParam("escrowCode", "none")
+                .formParam("period", "2026-06-25")
+                .formParam("amountBasis", "GROSS")
+                .when().post("/admin/reconciliations/import")
+                .then().statusCode(400);
+    }
+
     /** A password alone must not open an admin page, however the path is spelled. */
     @ParameterizedTest
     @ValueSource(strings = {"/admin/charges", "/%61dmin/charges", "/adm%69n/charges"})
