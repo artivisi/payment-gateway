@@ -9,6 +9,10 @@ Fixes from a full code review. Flyway migrations V17–V21.
 
 ### Adapter assemblies (compile-time and startup)
 
+- Spring Boot 4.1.0 → 4.1.4. 4.1.0 resolves Tomcat, Spring Framework, Spring Security, Jackson
+  and Netty versions with published vulnerabilities, among them an authorization bypass through
+  trailing-slash path normalisation in Boot's request matchers (fixed in 4.1.3). An assembly that
+  names its own `spring-boot-starter-parent` version must move with the engine.
 - `BankCallbackRecorder.record` takes a fifth argument, `CallbackShape` (`adapter/spi`): the
   properties that must never be stored (`secretFields`, redacted at any depth) and the top-level
   properties holding the action, the VA number and the bank reference. The recorder previously

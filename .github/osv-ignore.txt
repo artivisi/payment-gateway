@@ -1,0 +1,1 @@
+# Advisories that do not apply, one per line: <id> <reason>. See .github/scripts/osv-check.py.
