@@ -28,6 +28,10 @@ import java.util.List;
 @Component
 public class SettlementCsvParser {
 
+    /** The layout's one header line. A file that does not begin with it is not this layout. */
+    static final String HEADER = "vaNumber,bankReference,amount,transactionTime";
+    private static final int COLUMNS = 4;
+
     public List<SettlementCredit> parse(InputStream input) {
         List<SettlementCredit> credits = new ArrayList<>();
         try (BufferedReader reader = new BufferedReader(new InputStreamReader(input, StandardCharsets.UTF_8))) {
@@ -40,13 +44,16 @@ public class SettlementCsvParser {
                     continue;
                 }
                 if (header) {
+                    // Read, not skipped. The first line used to be discarded whatever it held, so a
+                    // file exported without its header lost its first credit without a word.
+                    requireHeader(line);
                     header = false;
                     continue;
                 }
                 String[] fields = line.split(",", -1);
-                if (fields.length < 4) {
-                    throw new InvalidRequestException(
-                            "settlement row " + lineNumber + " must have 4 columns: " + line);
+                if (fields.length != COLUMNS) {
+                    throw new InvalidRequestException("settlement row " + lineNumber + " must have exactly "
+                            + COLUMNS + " columns (" + HEADER + ") but has " + fields.length + ": " + line);
                 }
                 try {
                     credits.add(new SettlementCredit(fields[0].trim(), fields[1].trim(),
@@ -60,5 +67,16 @@ public class SettlementCsvParser {
             throw new IllegalStateException("failed to read settlement statement", e);
         }
         return credits;
+    }
+
+    private static void requireHeader(String firstLine) {
+        // Spreadsheets save UTF-8 CSV behind a byte-order mark; it is not part of the header.
+        String candidate = firstLine.startsWith("\uFEFF") ? firstLine.substring(1) : firstLine;
+        String normalised = String.join(",", java.util.Arrays.stream(candidate.split(",", -1))
+                .map(String::trim).toList());
+        if (!HEADER.equals(normalised)) {
+            throw new InvalidRequestException("settlement file must begin with the header line " + HEADER
+                    + " but begins with: " + firstLine);
+        }
     }
 }

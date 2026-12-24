@@ -346,6 +346,55 @@ class ReconciliationIntegrationTest extends AbstractIntegrationTest {
         assertThat(reloaded.getCumulativePaid()).isEqualByComparingTo("0");
     }
 
+    /**
+     * A reversed payment is not money we are owed, so its credit turning up in the settlement is
+     * not a match: the bill is unpaid here and at the consumer while the funds sit in the account.
+     */
+    @Test
+    void aSettledCreditForAReversedPayment_isFlagged_notMatched() {
+        createCharge("9300000041", "100000");
+        paymentService.apply(escrow, "9300000041", new BigDecimal("100000"), "REV-1", TX_TIME);
+        paymentService.reverse(escrow, "9300000041", "REV-1", new BigDecimal("100000"), TX_TIME.plusSeconds(60));
+
+        ReconciliationRun run = reconciliationService.reconcile(escrow, PERIOD,
+                List.of(credit("9300000041", "REV-1", "100000")));
+
+        assertThat(run.getMatchedCount()).isZero();
+        assertThat(discrepancyRepository.findByReconciliationRunIdOrderByCreatedAtAsc(run.getId()))
+                .extracting("type").containsExactly(DiscrepancyType.SETTLED_AFTER_REVERSAL);
+    }
+
+    /**
+     * A row that cannot be stored must stop the file before the first payment is created. Found at
+     * the end instead, it rolled back the run while the recoveries before it had already committed:
+     * payments created, webhooks sent, and no run saying where they came from.
+     */
+    @Test
+    void aCreditThatCannotBeStored_refusesTheFileBeforeAnythingIsRecovered() {
+        createCharge("9300000042", "100000");
+        String shifted = "9".repeat(80);
+
+        assertThatThrownBy(() -> reconciliationService.reconcile(escrow, PERIOD, List.of(
+                credit("9300000042", "SHIFT-1", "100000"),
+                credit(shifted, "SHIFT-2", "100000"))))
+                .isInstanceOf(com.artivisi.paymentgateway.exception.InvalidRequestException.class)
+                .hasMessageContaining("credit 2").hasMessageContaining("vaNumber");
+
+        assertThat(paymentRepository.findAllWithVa().stream()
+                .filter(p -> p.getVirtualAccount().getVaNumber().equals("9300000042"))).isEmpty();
+    }
+
+    @Test
+    void aCreditWithoutAnAmount_isRefused_notANullPointer() {
+        createCharge("9300000043", "100000");
+        paymentService.apply(escrow, "9300000043", new BigDecimal("100000"), "NOAMT-1", TX_TIME);
+
+        assertThatThrownBy(() -> reconciliationService.reconcile(escrow, PERIOD, List.of(
+                new SettlementCredit("9300000043", "NOAMT-1", null, TX_TIME))))
+                .isInstanceOf(com.artivisi.paymentgateway.exception.InvalidRequestException.class)
+                .hasMessageContaining("credit 1").hasMessageContaining("amount");
+    }
+
     @Test
     void cleanReconciliation_hasNoDiscrepancies() {
         createCharge("9300000020", "150000");

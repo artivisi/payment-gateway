@@ -17,5 +17,10 @@ public enum DiscrepancyType {
     /** Settlement credit for a VA number unknown to this escrow. */
     UNMATCHED_CREDIT,
     /** Paid-not-notified credit that could not be recovered (e.g. charge cancelled / amount rule). */
-    RECOVERY_FAILED
+    RECOVERY_FAILED,
+    /**
+     * The bank settled a payment the gateway has reversed. Not a match: the charge is unpaid again
+     * here and at the consumer, yet the money is in the settlement account.
+     */
+    SETTLED_AFTER_REVERSAL
 }

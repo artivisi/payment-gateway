@@ -17,6 +17,8 @@ import com.artivisi.paymentgateway.repository.PaymentRepository;
 import com.artivisi.paymentgateway.repository.ReconciliationDiscrepancyRepository;
 import com.artivisi.paymentgateway.repository.ReconciliationRunRepository;
 import com.artivisi.paymentgateway.repository.VirtualAccountRepository;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
@@ -57,6 +59,16 @@ public class ReconciliationService {
     private final PaymentApplicationService paymentApplicationService;
     private final AuditService auditService;
     private final TransactionTemplate recoveryTransaction;
+    private final TransactionTemplate runTransaction;
+
+    private static final Logger log = LoggerFactory.getLogger(ReconciliationService.class);
+
+    /** Column widths of {@code reconciliation_discrepancy}; a credit wider than these cannot be recorded. */
+    private static final int MAX_VA_NUMBER_LENGTH = 64;
+    private static final int MAX_BANK_REFERENCE_LENGTH = 128;
+
+    private static final String REVERSED_BUT_SETTLED =
+            "the gateway reversed this payment and the charge is unpaid again, but the bank settled it";
 
     public ReconciliationService(ReconciliationRunRepository runRepository,
                                  ReconciliationDiscrepancyRepository discrepancyRepository,
@@ -76,10 +88,10 @@ public class ReconciliationService {
         // reconciliation instead of being flagged as RECOVERY_FAILED.
         this.recoveryTransaction = new TransactionTemplate(transactionManager);
         this.recoveryTransaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        this.runTransaction = new TransactionTemplate(transactionManager);
     }
 
     /** Reconcile and recover from a bank statement: the normal end-of-day path. */
-    @Transactional
     public ReconciliationRun reconcile(EscrowAccount escrow, LocalDate period, List<SettlementCredit> credits) {
         return reconcile(escrow, period, credits, true, SettlementAmountBasis.NET_OF_FEE);
     }
@@ -95,18 +107,26 @@ public class ReconciliationService {
      * bank never settled, which credits we cannot account for — without writing money into the ledger
      * on the strength of a file nobody has validated yet.
      */
-    @Transactional
     public ReconciliationRun reconcile(EscrowAccount escrow, LocalDate period,
                                        List<SettlementCredit> credits, boolean recover,
                                        SettlementAmountBasis amountBasis) {
-        return run(escrow, period, credits, recover, amountBasis, ReconciliationSource.IMPORT);
+        try {
+            return run(escrow, period, credits, recover, amountBasis, ReconciliationSource.IMPORT);
+        } catch (RunFailed failed) {
+            // The run is on record as FAILED. Whoever imported the file is told why, as before.
+            throw failed.reason;
+        }
     }
 
     /** Reconcile a list fetched from the bank. Never recovers; see {@link SettlementPullService}. */
-    @Transactional
     public ReconciliationRun reconcilePulled(EscrowAccount escrow, LocalDate period,
                                              List<SettlementCredit> credits, SettlementAmountBasis amountBasis) {
-        return run(escrow, period, credits, false, amountBasis, ReconciliationSource.PULL);
+        try {
+            return run(escrow, period, credits, false, amountBasis, ReconciliationSource.PULL);
+        } catch (RunFailed failed) {
+            // A pull reports its failure as the FAILED run itself; nobody is waiting on an exception.
+            return failed.run;
+        }
     }
 
     /** A pull that never produced a result. Its counts stay null: nothing was compared. */
@@ -142,13 +162,118 @@ public class ReconciliationService {
                             + " settled row is compared gross against net");
         }
 
-        ReconciliationRun run = new ReconciliationRun();
-        run.setEscrowAccount(escrow);
-        run.setPeriod(period);
-        run.setSource(source);
-        run.setStatus(ReconciliationStatus.PENDING);
-        run.setStartedAt(Instant.now());
-        run = runRepository.save(run);
+        List<SettlementCredit> checked = requireStorable(credits, recover);
+
+        // The run row commits before the work starts and is closed in a transaction of its own
+        // when the work fails. Recoveries commit one by one as they are made, so a run that saved
+        // itself only at the end took the record of them with it when it failed: payments
+        // created, webhooks sent, and nothing saying which file they came from.
+        String runId = recoveryTransaction.execute(status -> {
+            ReconciliationRun pending = new ReconciliationRun();
+            pending.setEscrowAccount(escrow);
+            pending.setPeriod(period);
+            pending.setSource(source);
+            pending.setStatus(ReconciliationStatus.PENDING);
+            pending.setStartedAt(Instant.now());
+            return runRepository.save(pending).getId();
+        });
+        int[] recoveredSoFar = {0};
+        try {
+            return runTransaction.execute(status ->
+                    compare(runId, escrow, period, checked, recover, amountBasis, source, fee, recoveredSoFar));
+        } catch (RuntimeException e) {
+            log.error("Reconciliation run {} failed: escrow={} period={} source={} recoveredBeforeFailing={}",
+                    runId, escrow.getCode(), period, source, recoveredSoFar[0], e);
+            ReconciliationRun failed = recoveryTransaction.execute(status ->
+                    recordFailure(runId, escrow, period, source, recoveredSoFar[0], e));
+            throw new RunFailed(failed, e);
+        }
+    }
+
+    /** A run that failed after its row was written; carries the row as it was closed. */
+    private static final class RunFailed extends RuntimeException {
+        private final transient ReconciliationRun run;
+        private final RuntimeException reason;
+
+        RunFailed(ReconciliationRun run, RuntimeException reason) {
+            super(reason);
+            this.run = run;
+            this.reason = reason;
+        }
+    }
+
+    private ReconciliationRun recordFailure(String runId, EscrowAccount escrow, LocalDate period,
+                                            ReconciliationSource source, int recovered, RuntimeException e) {
+        ReconciliationRun run = runRepository.findById(runId)
+                .orElseThrow(() -> new IllegalStateException("reconciliation run vanished: " + runId));
+        String reason = e.getMessage() == null ? e.getClass().getName() : e.getMessage();
+        run.setStatus(ReconciliationStatus.FAILED);
+        run.setFinishedAt(Instant.now());
+        if (recovered > 0) {
+            // The one count that is true of a failed run: these payments exist and stay.
+            run.setRecoveredCount(recovered);
+            run.setError("failed after recovering " + recovered + " payment(s), which remain recorded"
+                    + " and whose webhooks are queued; their discrepancy rows were not written. Cause: " + reason);
+        } else {
+            run.setError(reason);
+        }
+        ReconciliationRun failed = runRepository.save(run);
+        auditService.record("RECONCILIATION_FAILED", "ReconciliationRun", failed.getId(),
+                "escrow=" + escrow.getCode() + " period=" + period + " source=" + source
+                        + " recovered=" + recovered + " error=" + reason);
+        return failed;
+    }
+
+    /**
+     * Every credit checked before any is acted on.
+     *
+     * <p>A credit is acted on as it is read — a recovery creates a payment — so a row that turns
+     * out to be unusable must be found before the first one, not at its own turn. Each is checked
+     * for what the comparison reads and what a discrepancy row can hold; a recovering run also
+     * needs the transaction time, which becomes the payment's.
+     */
+    private static List<SettlementCredit> requireStorable(List<SettlementCredit> credits, boolean recover) {
+        if (credits == null) {
+            throw new InvalidRequestException("credits is required (an empty list for a day with none)");
+        }
+        List<SettlementCredit> checked = new ArrayList<>(credits.size());
+        int position = 0;
+        for (SettlementCredit credit : credits) {
+            position++;
+            if (credit == null) {
+                throw new InvalidRequestException("credit " + position + " is null");
+            }
+            requireText(position, "vaNumber", credit.vaNumber(), MAX_VA_NUMBER_LENGTH);
+            requireText(position, "bankReference", credit.bankReference(), MAX_BANK_REFERENCE_LENGTH);
+            if (credit.amount() == null) {
+                throw new InvalidRequestException("credit " + position + ": amount is required");
+            }
+            if (recover && credit.transactionTime() == null) {
+                throw new InvalidRequestException("credit " + position
+                        + ": transactionTime is required when unrecorded credits are to be recovered");
+            }
+            checked.add(credit);
+        }
+        return checked;
+    }
+
+    private static void requireText(int position, String field, String value, int maxLength) {
+        if (value == null || value.isBlank()) {
+            throw new InvalidRequestException("credit " + position + ": " + field + " is required");
+        }
+        if (value.length() > maxLength) {
+            throw new InvalidRequestException("credit " + position + ": " + field + " is " + value.length()
+                    + " characters, more than the " + maxLength + " a " + field + " can be"
+                    + " — the columns of this row are probably shifted");
+        }
+    }
+
+    private ReconciliationRun compare(String runId, EscrowAccount escrow, LocalDate period,
+                                      List<SettlementCredit> credits, boolean recover,
+                                      SettlementAmountBasis amountBasis, ReconciliationSource source,
+                                      BigDecimal fee, int[] recoveredSoFar) {
+        ReconciliationRun run = runRepository.findById(runId)
+                .orElseThrow(() -> new IllegalStateException("reconciliation run vanished: " + runId));
 
         // The settlement period is a bank calendar day, and the bank keeps its books in Jakarta.
         // Bounding it in UTC instead shifted the window seven hours: a payment at 04:38 WIB fell into
@@ -195,7 +320,10 @@ public class ReconciliationService {
                 }
                 settledPaymentKeys.add(key(existing));
                 BigDecimal expected = expected(existing, fee, amountBasis);
-                if (expected.compareTo(credit.amount()) == 0) {
+                if (existing.getStatus() == PaymentStatus.REVERSED) {
+                    discrepancies.add(fromCredit(run, DiscrepancyType.SETTLED_AFTER_REVERSAL, credit, existing,
+                            REVERSED_BUT_SETTLED));
+                } else if (expected.compareTo(credit.amount()) == 0) {
                     matched++;
                 } else {
                     discrepancies.add(fromCredit(run, DiscrepancyType.AMOUNT_MISMATCH, credit, existing,
@@ -224,7 +352,10 @@ public class ReconciliationService {
                         // The bank's notification landed between the lookup above and this call: the
                         // payment exists, so this is an ordinary match, checked like one.
                         BigDecimal expected = expected(recoveredPayment, fee, amountBasis);
-                        if (expected.compareTo(credit.amount()) == 0) {
+                        if (recoveredPayment.getStatus() == PaymentStatus.REVERSED) {
+                            discrepancies.add(fromCredit(run, DiscrepancyType.SETTLED_AFTER_REVERSAL, credit,
+                                    recoveredPayment, REVERSED_BUT_SETTLED));
+                        } else if (expected.compareTo(credit.amount()) == 0) {
                             matched++;
                         } else {
                             discrepancies.add(fromCredit(run, DiscrepancyType.AMOUNT_MISMATCH, credit,
@@ -233,10 +364,13 @@ public class ReconciliationService {
                         }
                     } else {
                         recovered++;
+                        recoveredSoFar[0] = recovered;
                         discrepancies.add(fromCredit(run, DiscrepancyType.PAID_NOT_NOTIFIED_RECOVERED, credit,
                                 recoveredPayment, "recovered; payment created and webhook forwarded"));
                     }
                 } catch (RuntimeException e) {
+                    log.warn("Reconciliation run {}: recovery failed for va={} ref={}: {}",
+                            runId, credit.vaNumber(), credit.bankReference(), e.toString());
                     discrepancies.add(fromCredit(run, DiscrepancyType.RECOVERY_FAILED, credit, null, e.getMessage()));
                 }
             }

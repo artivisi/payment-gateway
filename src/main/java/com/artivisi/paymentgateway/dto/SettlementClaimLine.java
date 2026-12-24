@@ -42,6 +42,9 @@ public record SettlementClaimLine(
                             + "this is one transaction or several.";
             case RECOVERY_FAILED ->
                     "A settled credit could not be applied on our side and needs joint review.";
+            case SETTLED_AFTER_REVERSAL ->
+                    "The settlement contains a credit for a payment that was reversed at your request. "
+                            + "Please confirm whether the reversal was completed and the funds returned to the payer.";
         };
     }
 }
