@@ -96,7 +96,7 @@
                 </div>
                 <div>
                     <label class="label">Allocation strategy</label>
-                    <select th:if="${!structuralLocked}" class="input" name="allocationStrategy" required>
+                    <select th:if="${!layoutLocked}" class="input" name="allocationStrategy" required>
                         <option th:each="a : ${T(com.artivisi.paymentgateway.entity.VaAllocationStrategy).values()}"
                                 th:value="${a}" th:text="${a}" th:selected="${escrow.allocationStrategy == a}">a</option>
                     </select>
@@ -114,7 +114,7 @@
                 </div>
                 <div>
                     <label class="label">Payer padding</label>
-                    <select th:if="${!structuralLocked}" class="input" name="payerPadding" required>
+                    <select th:if="${!layoutLocked}" class="input" name="payerPadding" required>
                         <option th:each="pp : ${T(com.artivisi.paymentgateway.entity.PayerPadding).values()}"
                                 th:value="${pp}" th:text="${pp}" th:selected="${escrow.payerPadding == pp}">pp</option>
                     </select>

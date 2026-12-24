@@ -15,6 +15,13 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.Future;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.ExecutionException;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
@@ -42,12 +49,19 @@ public class SettlementPullService {
     private final ReconciliationRunRepository runs;
     private final ReconciliationService reconciliationService;
     private final int catchUpDays;
+    private final Duration fetchTimeout;
 
     public SettlementPullService(ObjectProvider<SettlementSource> sources,
                                  EscrowAccountRepository escrowAccounts,
                                  ReconciliationRunRepository runs,
                                  ReconciliationService reconciliationService,
-                                 @Value("${gateway.reconciliation.pull.catch-up-days}") int catchUpDays) {
+                                 @Value("${gateway.reconciliation.pull.catch-up-days}") int catchUpDays,
+                                 @Value("${gateway.reconciliation.pull.fetch-timeout-seconds}") int fetchTimeoutSeconds) {
+        if (fetchTimeoutSeconds <= 0) {
+            throw new IllegalStateException("gateway.reconciliation.pull.fetch-timeout-seconds must be positive; got "
+                    + fetchTimeoutSeconds);
+        }
+        this.fetchTimeout = Duration.ofSeconds(fetchTimeoutSeconds);
         // toMap refuses two sources for one provider.
         this.byProvider = sources.stream()
                 .collect(Collectors.toMap(SettlementSource::provider, Function.identity()));
@@ -104,12 +118,44 @@ public class SettlementPullService {
         Instant startedAt = Instant.now();
         try {
             // Outside any transaction: a slow bank must not hold a database connection.
-            List<SettlementCredit> credits = source.fetch(escrow, period);
+            List<SettlementCredit> credits = fetchWithinTimeout(source, escrow, period);
             return reconciliationService.reconcilePulled(escrow, period, credits, source.amountBasis());
         } catch (RuntimeException e) {
             log.error("Settlement pull failed: escrow={} period={}", escrow.getCode(), period, e);
             return reconciliationService.recordFailedPull(escrow, period, startedAt,
                     e.getMessage() == null ? e.getClass().getName() : e.getMessage());
+        }
+    }
+
+    /**
+     * The fetch, abandoned when the bank has not answered in time.
+     *
+     * <p>The contract asks a source to bound its own calls, and this does not rely on it: a source
+     * that waits for ever holds the schedule for ever, and every later night goes unpulled without
+     * anything failing. The fetch runs on a thread of its own, which is interrupted on timeout.
+     */
+    private List<SettlementCredit> fetchWithinTimeout(SettlementSource source, EscrowAccount escrow, LocalDate period) {
+        try (ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            Future<List<SettlementCredit>> fetch = executor.submit(() -> source.fetch(escrow, period));
+            try {
+                return fetch.get(fetchTimeout.toSeconds(), TimeUnit.SECONDS);
+            } catch (TimeoutException e) {
+                fetch.cancel(true);
+                // Not waited for: a source that ignores the interrupt would hold this pull as it
+                // held the fetch. Its thread is left to finish or not on its own.
+                executor.shutdownNow();
+                throw new IllegalStateException("the bank did not answer within "
+                        + fetchTimeout.toSeconds() + " seconds");
+            } catch (ExecutionException e) {
+                if (e.getCause() instanceof RuntimeException failure) {
+                    throw failure;
+                }
+                throw new IllegalStateException("settlement fetch failed", e.getCause());
+            } catch (InterruptedException e) {
+                fetch.cancel(true);
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException("interrupted while fetching the settlement list", e);
+            }
         }
     }
 }

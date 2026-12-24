@@ -215,6 +215,37 @@ class ChargeRaceIntegrationTest extends AbstractIntegrationTest {
                 .hasSize(1);
     }
 
+    // ---------------------------- finding 10: a reversal after the number has been issued again
+
+    /**
+     * A paid bill's number is free, and the consumer's next bill for the same payer takes it at
+     * once. A reversal of the first payment then cannot have the number back — and that must not
+     * stop the reversal: refused, it was refused again on every retry, and the consumer went on
+     * believing the first bill was paid.
+     */
+    @Test
+    void aReversalAfterTheNumberWasReissued_isApplied_andLeavesTheNumberWithItsNewHolder() {
+        String first = createCharge();
+        String reference = "CHARGERACE-REISSUED-" + n;
+        Instant paidAt = Instant.now();
+        paymentService.apply(escrow, vaNumber, AMOUNT, reference, paidAt);
+        String next = chargeService.create(consumer, request("chargerace-next-" + n, null)).response().id();
+
+        paymentService.reverse(escrow, vaNumber, reference, AMOUNT, paidAt.plusSeconds(60));
+
+        Charge reversed = reload(first);
+        assertThat(reversed.getStatus()).isEqualTo(ChargeStatus.ACTIVE);
+        assertThat(reversed.getCumulativePaid()).isEqualByComparingTo(BigDecimal.ZERO);
+        assertThat(paymentRepository.findByChargeIdWithVa(first)).singleElement()
+                .satisfies(p -> assertThat(p.getStatus()).isEqualTo(PaymentStatus.REVERSED));
+        assertThat(webhookDeliveryRepository.findByChargeIdOrderByCreatedAtAsc(first))
+                .filteredOn(d -> d.getEventType() == WebhookEventType.PAYMENT_REVERSED).hasSize(1);
+        assertThat(virtualAccountRepository.findByChargeId(next))
+                .allSatisfy(va -> assertThat(va.getStatus()).isEqualTo(VirtualAccountStatus.ACTIVE));
+        assertThat(virtualAccountRepository.findByChargeId(first))
+                .noneMatch(va -> va.getStatus() == VirtualAccountStatus.ACTIVE);
+    }
+
     // ----------------------------------------- finding 11: the sweep and a deadline that moved
 
     @Test

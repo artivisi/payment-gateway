@@ -19,12 +19,15 @@ import com.artivisi.paymentgateway.config.ReversalProperties;
 import com.artivisi.paymentgateway.repository.VirtualAccountRepository;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.LockModeType;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 
@@ -39,6 +42,8 @@ import java.util.Optional;
 public class PaymentApplicationService {
 
     private final VirtualAccountRepository virtualAccountRepository;
+    private static final Logger log = LoggerFactory.getLogger(PaymentApplicationService.class);
+
     private final ChargeRepository chargeRepository;
     private final PaymentRepository paymentRepository;
     private final WebhookService webhookService;
@@ -216,13 +221,26 @@ public class PaymentApplicationService {
         charge.setCumulativePaid(charge.getCumulativePaid().subtract(payment.getAmount()));
         // A CLOSED charge reverses to zero; an OPEN charge never left ACTIVE. Neither has a partial state.
         charge.setStatus(ChargeStatus.ACTIVE);
+        List<String> notRestored = new ArrayList<>();
         if (settledByThisPayment) {
             for (VirtualAccount sibling : virtualAccountRepository.findByChargeId(charge.getId())) {
-                if (sibling.getStatus() == VirtualAccountStatus.PAID
-                        || sibling.getStatus() == VirtualAccountStatus.CANCELLED) {
-                    sibling.setStatus(VirtualAccountStatus.ACTIVE);
-                    virtualAccountRepository.save(sibling);
+                if (sibling.getStatus() != VirtualAccountStatus.PAID
+                        && sibling.getStatus() != VirtualAccountStatus.CANCELLED) {
+                    continue;
                 }
+                // A paid bill's number is free, and the next bill for the same payer may have
+                // taken it already. It cannot be handed back here: one ACTIVE generation per number
+                // is what lets an inquiry mean one bill. The reversal is applied regardless — the
+                // money did go back — and the charge is left unpaid without this number, which is
+                // said in the audit trail and the log so someone reissues or cancels it.
+                Optional<VirtualAccount> holder = virtualAccountRepository.findByEscrowAccountIdAndVaNumberAndStatus(
+                        sibling.getEscrowAccount().getId(), sibling.getVaNumber(), VirtualAccountStatus.ACTIVE);
+                if (holder.isPresent()) {
+                    notRestored.add(sibling.getVaNumber() + " (now charge " + holder.get().getCharge().getId() + ")");
+                    continue;
+                }
+                sibling.setStatus(VirtualAccountStatus.ACTIVE);
+                virtualAccountRepository.save(sibling);
             }
         }
 
@@ -230,6 +248,13 @@ public class PaymentApplicationService {
         webhookService.enqueue(charge, reversed, WebhookEventType.PAYMENT_REVERSED);
         auditService.record("PAYMENT_REVERSED", "Payment", reversed.getId(),
                 "va=" + vaNumber + " amount=" + reversed.getAmount() + " ref=" + bankReference);
+        if (!notRestored.isEmpty()) {
+            log.error("Reversal of payment {} left charge {} unpaid with VA number(s) it could not get back,"
+                    + " because each has been issued to a newer charge: {}", reversed.getId(), charge.getId(), notRestored);
+            auditService.record("REVERSAL_VA_NOT_RESTORED", "Charge", charge.getId(),
+                    "payment=" + reversed.getId() + " consumerReference=" + charge.getConsumerReference()
+                            + " notRestored=" + notRestored);
+        }
         return reversed;
     }
 

@@ -41,14 +41,32 @@ public class EscrowResolver {
             return candidates.getFirst();
         }
         return candidates.stream()
-                .filter(e -> virtualAccountRepository
-                        .existsByEscrowAccountIdAndVaNumber(e.getId(), vaNumber))
+                .filter(e -> !virtualAccountRepository.findByEitherForm(e.getId(), vaNumber).isEmpty())
                 .findFirst()
                 .orElseThrow(() -> new NotFoundException(
                         "ambiguous " + provider + " escrow for VA number " + vaNumber));
     }
 
-    private boolean matchesNumberSpace(EscrowAccount escrow, String vaNumber) {
+    /**
+     * Whether {@code number} could be one of this escrow's, in either form a payer is given.
+     *
+     * <p>A bank forwards what the payer keyed in, and from another bank that is the interbank form:
+     * the escrow's interbank prefix in front of the VA number. Recognising only the bare number
+     * answered "unknown account" for every such payer before the VA was even looked up.
+     */
+    private boolean matchesNumberSpace(EscrowAccount escrow, String number) {
+        if (matchesVaForm(escrow, number)) {
+            return true;
+        }
+        String interbankPrefix = escrow.getInterbankPrefix();
+        // Null is "nobody has said", empty is "the interbank form is the number itself": in neither
+        // case is there a second form to recognise.
+        return interbankPrefix != null && !interbankPrefix.isEmpty()
+                && number.startsWith(interbankPrefix)
+                && matchesVaForm(escrow, number.substring(interbankPrefix.length()));
+    }
+
+    private static boolean matchesVaForm(EscrowAccount escrow, String vaNumber) {
         Integer length = escrow.getVaDigitLength();
         if (length != null && vaNumber.length() != length) {
             return false;

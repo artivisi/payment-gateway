@@ -153,6 +153,36 @@ class DemoBankAdapterIntegrationTest extends AbstractIntegrationTest {
                 .filter(p -> p.getVirtualAccount().getVaNumber().equals(va))).isEmpty();
     }
 
+    /**
+     * A payer at another bank keys in the interbank form, and that is what the bank forwards. The
+     * adapter has to find the escrow from it before anything else can recognise the number.
+     */
+    @Test
+    void anInquiryByTheInterbankForm_findsTheEscrowAndTheBill() {
+        int n = SEQ.incrementAndGet();
+        String escrowCode = "demo-interbank-" + n;
+        String va = "9220000" + String.format("%03d", n);
+        Consumer consumer = consumerService.create(new ConsumerRequest(
+                "demoadp-interbank-" + n, "Academic", "demoadp-interbank-client-" + n, "secret-" + n,
+                "https://hook.example/interbank-" + n, ConsumerStatus.ACTIVE));
+        escrowService.create(new EscrowAccountRequest(escrowCode, "demo", HostingModel.SELF_HOSTED,
+                TransportProtocol.REST_JSON, AuthScheme.PROPRIETARY, EscrowEnvironment.SANDBOX,
+                "demo-client", SECRET, null, null, null, null, null, null,
+                "922900111", "Operator Settlement", "92299", "922", 10, null, null, null,
+                VaAllocationStrategy.PAYER_ENCODED, 1, PayerPadding.RIGHT, "88800", java.util.Map.of()));
+        String bill = "2026070902" + String.format("%06d", n);
+        chargeService.create(consumer, new CreateChargeRequest(
+                "demoadp-interbank-ref-" + n, "Student", null, null, ChargeType.CLOSED, AMOUNT, null,
+                List.of(new ChargeAccountRequest(escrowCode)), "SPP", bill,
+                payerKeyOf("922", va), slotKeyOf("922", va)));
+        String interbank = "88800" + va;
+
+        post(body("inquiry", interbank, null, sign(interbank, null)))
+                .statusCode(200)
+                .body("responseCode", equalTo("00"))
+                .body("billNumber", equalTo(bill));
+    }
+
     @Test
     void inquiryAnswersWhatIsStillOwed() {
         post(body("inquiry", vaNumber, null, sign(vaNumber, null)))

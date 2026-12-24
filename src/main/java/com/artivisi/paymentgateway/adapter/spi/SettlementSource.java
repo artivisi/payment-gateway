@@ -29,6 +29,10 @@ public interface SettlementSource {
      * none; a missing credential, a refused login or a truncated answer must be an exception, because
      * reconciliation cannot tell a short list from a bank that did not settle. The exception message
      * is stored and shown to operators, so it must carry no credential or token.
+     *
+     * <p>Must bound its own waiting: set connect and read timeouts on every call it makes. The
+     * caller abandons a fetch after {@code gateway.reconciliation.pull.fetch-timeout-seconds} and
+     * interrupts its thread, but only the source can release the connection it is waiting on.
      */
     List<SettlementCredit> fetch(EscrowAccount escrow, LocalDate period);
 }

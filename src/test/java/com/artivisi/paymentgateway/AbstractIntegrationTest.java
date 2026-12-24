@@ -72,6 +72,8 @@ public abstract class AbstractIntegrationTest {
         registry.add("gateway.reaper.interval-ms", () -> "3600000");
         // Disable the nightly settlement pull; tests call SettlementPullService directly.
         registry.add("gateway.reconciliation.pull.cron", () -> "-");
+        // Short, so the test of a bank that never answers does not take the production wait.
+        registry.add("gateway.reconciliation.pull.fetch-timeout-seconds", () -> "2");
         // Bootstrap admin (required config) — fail-loud placeholders would otherwise block startup.
         registry.add("gateway.admin.bootstrap.username", () -> "bootstrap-admin");
         registry.add("gateway.admin.bootstrap.password", () -> "bootstrap-pass-0001");

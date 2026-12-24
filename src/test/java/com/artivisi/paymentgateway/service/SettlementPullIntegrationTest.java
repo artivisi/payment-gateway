@@ -65,6 +65,7 @@ class SettlementPullIntegrationTest extends AbstractIntegrationTest {
         final List<LocalDate> asked = new ArrayList<>();
         String escrowCode;
         LocalDate down;
+        LocalDate silent;
 
         @Override public String provider() { return "demo"; }
         @Override public SettlementAmountBasis amountBasis() { return SettlementAmountBasis.GROSS; }
@@ -76,6 +77,15 @@ class SettlementPullIntegrationTest extends AbstractIntegrationTest {
             asked.add(period);
             if (period.equals(down)) {
                 throw new IllegalStateException("bank refused the login");
+            }
+            if (period.equals(silent)) {
+                // A portal that accepts the connection and never answers.
+                try {
+                    Thread.sleep(60_000);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException("interrupted while the bank said nothing", e);
+                }
             }
             return credits.getOrDefault(period, List.of());
         }
@@ -120,6 +130,7 @@ class SettlementPullIntegrationTest extends AbstractIntegrationTest {
         source.credits.clear();
         source.asked.clear();
         source.down = null;
+        source.silent = null;
         source.escrowCode = escrow.getCode();
     }
 
@@ -201,6 +212,29 @@ class SettlementPullIntegrationTest extends AbstractIntegrationTest {
         source.asked.clear();
         pullService.pullOutstanding(today);
         assertThat(source.asked).isEmpty();
+    }
+
+    /**
+     * A bank that never answers must cost one pull, not the schedule. Waited on without limit, the
+     * fetch held its thread for good: no later night was pulled, and on a single scheduler thread
+     * webhook delivery and the expiry sweep stopped with it.
+     */
+    @Test
+    void aBankThatNeverAnswers_isAFailedPullAfterTheTimeout() {
+        source.silent = yesterday;
+        long started = System.nanoTime();
+
+        ReconciliationRun run = pullService.pull(escrow, yesterday);
+
+        assertThat(java.time.Duration.ofNanos(System.nanoTime() - started)).isLessThan(java.time.Duration.ofSeconds(30));
+        assertThat(run.getStatus()).isEqualTo(ReconciliationStatus.FAILED);
+        assertThat(run.getError()).contains("did not answer");
+    }
+
+    /** Three jobs are scheduled; one of them waits on a bank. They must not share one thread. */
+    @Test
+    void scheduledJobsDoNotShareASingleThread(@Autowired org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler scheduler) {
+        assertThat(scheduler.getScheduledThreadPoolExecutor().getCorePoolSize()).isGreaterThan(1);
     }
 
     @Test
