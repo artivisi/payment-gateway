@@ -609,4 +609,29 @@ class PlaywrightSmokeTest extends AbstractIntegrationTest {
                         "all", "All bills", 10, 6, 12, new BigDecimal("1000000"), new BigDecimal("600000"))),
                 null, null);
     }
+
+    /** The one place the admin UI asks htmx for a fragment: an adapter's settings, by provider. */
+    @Test
+    void choosingAProviderSwapsInThatAdaptersSettings() {
+        try (Playwright playwright = Playwright.create()) {
+            Browser browser = playwright.chromium().launch();
+            Page page = browser.newPage();
+            java.util.List<String> consoleErrors = new java.util.ArrayList<>();
+            page.onConsoleMessage(m -> { if ("error".equals(m.type())) consoleErrors.add(m.text()); });
+            page.onPageError(consoleErrors::add);
+            login(page);
+            page.navigate(base() + "/admin/escrow-accounts/new");
+
+            page.selectOption("#provider", "demo-snap");
+            page.waitForSelector("#adapter-settings [name='setting.snap.partnerId']");
+            page.selectOption("#provider", "demo");
+            page.waitForSelector("#adapter-settings:has-text('reads no settings')");
+
+            assertThat(page.locator("#adapter-settings").count()).as("swapped in place, not nested").isEqualTo(1);
+            assertThat(page.evaluate("htmx.config.noSwap.includes('4xx') && htmx.config.noSwap.includes('5xx')"))
+                    .as("error responses are not swapped into the page").isEqualTo(true);
+            assertThat(consoleErrors).as("console errors").isEmpty();
+            browser.close();
+        }
+    }
 }

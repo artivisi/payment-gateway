@@ -9,6 +9,18 @@ Fixes from a full code review. Flyway migrations V17–V21.
 
 ### Adapter assemblies (compile-time and startup)
 
+- Spring Boot 4.1.4 → 4.2.1 (Spring Framework 7.1, Spring Security 7.2, Flyway 12.11), and the
+  Thymeleaf Spring Security extras one patch ahead of it (3.1.8). An assembly sets the same parent
+  version and, if it wants the extras patch, the same property: a property in this pom does not
+  reach a build that only depends on the jar.
+- Tests: REST Assured 6 → 7. JSON path support is an optional module there now
+  (`io.rest-assured:json-path-gpath`), and `NumberReturnType` moved to
+  `io.restassured.common.config`. An assembly's tests need both changes. Playwright 1.60 → 1.66.
+- htmx 2.0.4 → 4.0.2. The admin UI uses it in one place (an adapter's settings, swapped in by
+  provider). htmx 4 swaps error responses into the target by default; `fragments.html` sets
+  `noSwap` for 4xx and 5xx, so a page that adds htmx attributes of its own keeps the old behaviour.
+  Attribute inheritance is explicit in htmx 4 (`hx-target:inherited`), which matters to anyone
+  who added inherited attributes in a fork.
 - Spring Boot 4.1.0 → 4.1.4. 4.1.0 resolves Tomcat, Spring Framework, Spring Security, Jackson
   and Netty versions with published vulnerabilities, among them an authorization bypass through
   trailing-slash path normalisation in Boot's request matchers (fixed in 4.1.3). An assembly that

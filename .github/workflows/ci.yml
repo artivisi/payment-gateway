@@ -7,13 +7,14 @@ on:
 
 jobs:
   build:
-    # Pinned: Playwright 1.60 has no browser build for the image ubuntu-latest now resolves to.
+    # Pinned: Playwright had no browser build for 26.04 when ubuntu-latest moved to it (seen with
+    # 1.60; not retried since).
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Set up JDK 25
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '25'

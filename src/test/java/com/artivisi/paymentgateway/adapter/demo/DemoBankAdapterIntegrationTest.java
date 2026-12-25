@@ -20,7 +20,7 @@ import com.artivisi.paymentgateway.service.ConsumerService;
 import com.artivisi.paymentgateway.service.EscrowAccountService;
 import io.restassured.config.JsonConfig;
 import io.restassured.config.RestAssuredConfig;
-import io.restassured.path.json.config.JsonPathConfig;
+import io.restassured.common.config.NumberReturnType;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -113,7 +113,7 @@ class DemoBankAdapterIntegrationTest extends AbstractIntegrationTest {
     private io.restassured.response.ValidatableResponse post(Map<String, Object> body) {
         return given()
                 .config(RestAssuredConfig.config().jsonConfig(
-                        JsonConfig.jsonConfig().numberReturnType(JsonPathConfig.NumberReturnType.BIG_DECIMAL)))
+                        JsonConfig.jsonConfig().numberReturnType(NumberReturnType.BIG_DECIMAL)))
                 .contentType("application/json").body(body)
                 .when().post("/api/bank/demo").then();
     }

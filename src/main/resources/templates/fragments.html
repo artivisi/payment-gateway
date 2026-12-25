@@ -10,6 +10,9 @@
     <!-- Deployment branding hook: an external static location may shadow this file
          (and /img/logo.svg) to re-theme without rebuilding. -->
     <link rel="stylesheet" th:href="@{/css/branding.css}"/>
+    <!-- htmx 4 swaps error responses into the target unless told not to; an error page in place of
+         a form section helps nobody, so 4xx and 5xx leave the page as it is, as htmx 2 did. -->
+    <meta name="htmx-config" content='{"noSwap":[204,304,"4xx","5xx"]}'/>
     <script defer th:src="@{/js/htmx.min.js}"></script>
     <script defer th:src="@{/js/admin.js}"></script>
 </head>

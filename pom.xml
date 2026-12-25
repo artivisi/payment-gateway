@@ -7,7 +7,7 @@
     <parent>
         <groupId>org.springframework.boot</groupId>
         <artifactId>spring-boot-starter-parent</artifactId>
-        <version>4.1.4</version>
+        <version>4.2.1</version>
         <relativePath/>
     </parent>
 
@@ -19,7 +19,9 @@
 
     <properties>
         <java.version>25</java.version>
-        <playwright.version>1.60.0</playwright.version>
+        <playwright.version>1.66.1</playwright.version>
+        <!-- One patch ahead of what Spring Boot 4.2.1 manages. -->
+        <thymeleaf-extras-springsecurity.version>3.1.8.RELEASE</thymeleaf-extras-springsecurity.version>
         <!-- SonarCloud. Token is passed at invocation (-Dsonar.token / SONAR_TOKEN); never commit it.
              Adjust organization/projectKey when the SonarCloud project is created. -->
         <sonar.host.url>https://sonarcloud.io</sonar.host.url>
@@ -122,7 +124,14 @@
         <dependency>
             <groupId>io.rest-assured</groupId>
             <artifactId>rest-assured</artifactId>
-            <version>6.0.0</version>
+            <version>7.0.1</version>
+            <scope>test</scope>
+        </dependency>
+        <!-- Optional since REST Assured 7: without it body("path", ...) has no JSON path engine. -->
+        <dependency>
+            <groupId>io.rest-assured</groupId>
+            <artifactId>json-path-gpath</artifactId>
+            <version>7.0.1</version>
             <scope>test</scope>
         </dependency>
         <dependency>
@@ -183,7 +192,7 @@
             <plugin>
                 <groupId>com.github.spotbugs</groupId>
                 <artifactId>spotbugs-maven-plugin</artifactId>
-                <version>4.10.2.0</version>
+                <version>4.10.5.0</version>
                 <configuration>
                     <effort>Max</effort>
                     <threshold>Medium</threshold>
@@ -203,7 +212,7 @@
             <plugin>
                 <groupId>org.jacoco</groupId>
                 <artifactId>jacoco-maven-plugin</artifactId>
-                <version>0.8.13</version>
+                <version>0.8.16</version>
                 <executions>
                     <execution>
                         <id>prepare-agent</id>
@@ -238,7 +247,7 @@
                     <plugin>
                         <groupId>org.codehaus.mojo</groupId>
                         <artifactId>exec-maven-plugin</artifactId>
-                        <version>3.5.0</version>
+                        <version>3.8.0</version>
                         <executions>
                             <execution>
                                 <id>tailwind-build</id>
