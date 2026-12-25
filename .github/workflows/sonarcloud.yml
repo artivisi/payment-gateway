@@ -8,7 +8,8 @@ on:
 
 jobs:
   analyze:
-    runs-on: ubuntu-latest
+    # Pinned for the same reason as ci.yml: the suite includes the Playwright tests.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
         with:
@@ -34,4 +35,9 @@ jobs:
             echo "::error::Repository secret SONAR_TOKEN is not set; nothing to analyze with."
             exit 1
           fi
+          mvn -B -q test-compile
+          mvn -B -q exec:java \
+            -Dexec.mainClass=com.microsoft.playwright.CLI \
+            -Dexec.classpathScope=test \
+            -Dexec.args="install --with-deps chromium"
           mvn -B clean verify org.sonarsource.scanner.maven:sonar-maven-plugin:5.9.0.7382:sonar
