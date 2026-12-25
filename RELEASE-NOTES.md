@@ -70,6 +70,9 @@ Fixes from a full code review. Flyway migrations V17–V21.
 - `POST /api/charges/{id}/cancel`, `/reprice` and `/extend` can answer 409 with
   `code: CONCURRENT_CHANGE` when the charge changed during the request. Retry the request.
 - `POST /api/charges/{id}/extend` answers 400 when another charge now holds the VA number.
+- `POST /api/charges` sent twice at once with the same `consumerReference`: both requests get the
+  one charge. The slower one could instead get 409 `VA_NUMBER_BUSY` with its own reference in
+  `heldByConsumerReference`, when the first committed between its two reads.
 
 ### Operators
 

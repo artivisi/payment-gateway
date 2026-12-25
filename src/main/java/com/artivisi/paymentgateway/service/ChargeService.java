@@ -75,14 +75,27 @@ public class ChargeService {
      * the same answer the request would have got a moment later: the existing charge for a repeated
      * reference, or the structured number conflict. Left untranslated it was a 500, to a consumer
      * whose only way to learn which bill holds the number is that conflict.
+     *
+     * <p>The loser does not always get as far as the constraint. Its charge row is not written
+     * until the transaction flushes, so when the winner commits between the loser's two reads, the
+     * loser finds no charge under the reference and then finds the number held — by the winner's
+     * charge, which is the very one it asked for. A number conflict is therefore only reported
+     * once the reference has been looked up again: a request must not be told its own bill is in
+     * its way.
      */
     public CreateChargeOutcome create(Consumer consumer, CreateChargeRequest request) {
         try {
             return transaction.execute(status -> createInTransaction(consumer, request));
+        } catch (VaNumberBusyException e) {
+            return transaction.execute(status -> existingOutcome(consumer, request)).orElseThrow(() -> e);
         } catch (DataIntegrityViolationException e) {
             String constraint = violatedConstraint(e);
-            if (UQ_CONSUMER_REFERENCE.equals(constraint)) {
-                return transaction.execute(status -> existingOutcome(consumer, request)).orElseThrow(() -> e);
+            if (UQ_CONSUMER_REFERENCE.equals(constraint) || UQ_VA_ACTIVE.equals(constraint)) {
+                Optional<CreateChargeOutcome> existing =
+                        transaction.execute(status -> existingOutcome(consumer, request));
+                if (existing.isPresent()) {
+                    return existing.get();
+                }
             }
             if (UQ_VA_ACTIVE.equals(constraint)) {
                 throw transaction.execute(status -> holderOfRequestedNumber(consumer, request)).orElseThrow(() -> e);
